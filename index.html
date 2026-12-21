@@ -178,6 +178,19 @@ header .btn{min-height:38px;padding:6px 12px;font-size:14px}
 .steps i{font-style:normal;margin-inline-start:4px}
 .coach{font-size:15px;font-weight:600;line-height:1.35;margin:2px 0 4px}
 .enzal{font-size:16px;letter-spacing:.02em}
+.opp[data-a=react]{cursor:pointer}
+.rxb{position:absolute;top:-10px;right:-6px;font-size:26px;line-height:1;background:#0b2a1f;border:2px solid var(--gold);border-radius:999px;padding:4px 7px;box-shadow:0 0 18px rgba(242,189,79,.6);animation:pulse 1.4s infinite;display:flex;align-items:center;gap:2px;z-index:2}
+.rxb small{font:800 12px Manrope;color:var(--gold)}
+.rxh{position:absolute;top:4px;right:8px;font-size:10px;font-weight:700;color:rgba(167,195,180,.55)}
+@media(max-width:600px){.rxh{display:none}}
+.rxgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.rxbtn{font-size:34px;min-height:64px;border-radius:14px;border:1px solid var(--line);background:rgba(255,255,255,.06)}
+.rxbtn:active{transform:scale(.92);background:rgba(242,189,79,.2)}
+.flyrx{position:fixed;z-index:80;pointer-events:none;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-50%);animation:rxfly 2.4s ease-out forwards}
+.flyrx b{font-size:72px;line-height:1;filter:drop-shadow(0 6px 14px rgba(0,0,0,.5))}
+.flyrx.mine b{font-size:48px}
+.flyrx small{margin-top:4px;font:800 13px Manrope;background:rgba(3,22,16,.92);border:1px solid var(--gold);color:var(--gold);padding:4px 10px;border-radius:999px;white-space:nowrap}
+@keyframes rxfly{0%{opacity:0;transform:translate(-50%,-50%) scale(.3)}14%{opacity:1;transform:translate(-50%,-50%) scale(1.25)}24%{transform:translate(-50%,-50%) scale(1)}75%{opacity:1;transform:translate(-50%,-90%)}100%{opacity:0;transform:translate(-50%,-140%)}}
 .toast{position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:50;background:#2a0a10;border:1px solid #ff9aa9;color:#ffd5dc;padding:10px 16px;border-radius:12px;font-weight:700;max-width:92vw;box-shadow:0 12px 30px rgba(0,0,0,.5);animation:tin .25s}
 .toast.ok{background:#0b2a1f;border-color:#7fffd0;color:#d6fff0}
 @keyframes tin{from{opacity:0;transform:translate(-50%,-10px)}}
@@ -645,6 +658,8 @@ let hostPeer = null, view = null, peers = [];
 let hand = [], order = [], sel = new Set(), pending = [], fresh = new Set(), handRound = -1, dealAnim = false;
 let myQ = [], nSeq = Date.now(), seenErr = 0, wantSeat = -1;
 let modal = null, toastT = 0, botT = 0, lastHandKey = '', resumed = false, armed = null, armT = 0;
+const EMO = ['🔥', '😂', '👍', '👎', '😡', '🤦', '😏', '⏰'];
+let rxOut = [], rxSent = [], reactTo = null; const rxSeen = new Map(), rxUnread = new Map();
 const known = new Map(); // pid -> {pk, nm, peer}
 
 // ---------- host side ----------
@@ -896,7 +911,9 @@ function renderGame(v) {
   // opponents
   const opps = others.map(i => {
     const meta = [`${v.hc[i]} cards`, `${v.sc[i]} pts`];
-    return `<div class="opp ${v.tu === i && v.ph === 'play' ? 'turn' : ''}">
+    const pid = v.ps[i], u = rxUnread.get(pid), canRx = mode === 'online' && !v.bt[i];
+    return `<div class="opp ${v.tu === i && v.ph === 'play' ? 'turn' : ''}" data-rxp="${esc(pid)}" ${canRx ? `data-a="react" data-pid="${esc(pid)}" data-nm="${esc(v.nm[i])}" role="button" tabindex="0" aria-label="Send ${esc(v.nm[i])} a reaction"` : ''}>
+      ${u ? `<span class="rxb">${u.e != null ? EMO[u.e] : ''}${u.c > 1 ? '<small>×' + u.c + '</small>' : ''}</span>` : canRx ? '<span class="rxh">tap to react</span>' : ''}
       <div class="nm"><span>${esc(v.nm[i])}</span></div>
       ${fan(Array(Math.min(v.hc[i], 15)).fill(null), true)}
       <div class="meta"><span>${meta.join(' · ')}</span>${v.bt[i] ? '<span class="badge">bot</span>' : ''}${!v.on[i] ? '<span class="badge r">away</span>' : ''}${v.op[i] ? '<span class="badge g">opened</span>' : ''}${v.dl === i ? '<span class="badge">dealer</span>' : ''}</div>
@@ -949,7 +966,7 @@ function renderGame(v) {
     const steps = myTurn ? `<div class="steps">${stp(v.sp === 'draw', '1 · Draw', 'اسحب')}${stp(v.sp === 'play', '2 · Group & go down', 'انزل')}${stp(v.sp === 'play', '3 · Throw one', 'ارمي')}</div>` : '';
     meHTML = `<section class="me ${myTurn ? 'turn' : ''}">
       <div class="mehead"><b>${esc(v.nm[me])}</b><span class="badge">${v.sc[me]} pts</span>${opened ? '<span class="badge g">opened</span>' : '<span class="badge">not opened</span>'}${v.dl === me ? '<span class="badge">dealer</span>' : ''}
-        <div class="sp"><button class="btn" data-a="sort" data-h="suit">By suit</button><button class="btn" data-a="sort" data-h="rank">By rank</button>${sel.size ? '<button class="btn" data-a="clear">Clear</button>' : ''}</div></div>
+        <div class="sp">${mode === 'online' ? '<button class="btn" data-a="react" data-pid="*" data-nm="everyone">React</button>' : ''}<button class="btn" data-a="sort" data-h="suit">By suit</button><button class="btn" data-a="sort" data-h="rank">By rank</button>${sel.size ? '<button class="btn" data-a="clear">Clear</button>' : ''}</div></div>
       ${steps}<div class="coach">${hint}</div>
       ${pending.length ? `<div class="pend">${pend}</div>` : ''}
       <div class="hand" id="hand" data-n="${showCards.length}"></div>
@@ -1010,6 +1027,9 @@ function renderModal(v) {
     body = `<button class="btn x" data-a="closem">Close</button><h2>Scoreboard</h2><p class="mute">Lowest wins. The game ends when anyone hits ${lim}.</p>
       <div class="scroll"><table class="sc"><thead><tr><th>Round</th>${v.nm.map(n => `<th>${esc(n)}</th>`).join('')}</tr></thead><tbody>${(v.hi || []).map((d, r) => `<tr><td>${r + 1 + Math.max(0, v.rd - (v.hi || []).length - (v.ph === 'play' ? 1 : 0))}</td>${d.map(x => `<td style="color:${x < 0 ? '#7fffd0' : '#ffb3bf'}">${x > 0 ? '+' : ''}${x}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${v.nm.length + 1}" class="mute">No rounds finished yet</td></tr>`}</tbody>
       <tfoot><tr><td>Total</td>${v.sc.map(s => `<td>${s}<div class="bar"><i style="width:${Math.max(0, Math.min(100, s / lim * 100))}%"></i></div></td>`).join('')}</tr></tfoot></table></div>`;
+  } else if (m === 'react' && reactTo) {
+    const row = (to, title) => `<h3 style="font-size:20px;color:var(--gold);margin:14px 0 8px">${title}</h3><div class="rxgrid">${EMO.map((e, i) => `<button class="rxbtn" data-a="rx" data-to="${esc(to)}" data-e="${i}" aria-label="Send ${e}">${e}</button>`).join('')}</div>`;
+    body = `<button class="btn x" data-a="closem">Close</button><h2>React</h2>${reactTo.pid !== '*' ? row(reactTo.pid, `Just ${esc(reactTo.nm)} <span class="mute" style="font:600 13px Manrope">— only they see it</span>`) : ''}${row('*', 'Everyone at the table')}`;
   } else if (m === 'host' && isHost && G) {
     const conf = (a, label, cls) => `<button class="btn ${armed === a ? 'red' : cls || ''}" data-a="${a}">${armed === a ? 'Tap again to confirm' : label}</button>`;
     const inG = G.ph !== 'lobby';
@@ -1066,6 +1086,8 @@ document.addEventListener('click', e => {
   switch (a) {
     case 'help': modal = 'help'; render(); break;
     case 'hostm': modal = 'host'; render(); break;
+    case 'react': { const pid = t.dataset.pid; rxUnread.delete(pid); reactTo = { pid, nm: t.dataset.nm || '' }; modal = 'react'; render(); break; }
+    case 'rx': { const to = t.dataset.to, e = +t.dataset.e; modal = null; render(); sendReact(to, e); break; }
     case 'h-redeal': case 'h-newgame': case 'h-close': {
       if (armed !== a) { armed = a; clearTimeout(armT); armT = setTimeout(() => { armed = null; render(); }, 3500); render(); break; }
       armed = null; modal = null;
@@ -1145,6 +1167,44 @@ function seatEveryone() {
 function fillBots() { for (let i = 0; i < 4; i++) if (!G.seats[i]) G.seats[i] = { pid: 'b' + rid(8), name: botName(), bot: true }; }
 function botName() { const used = new Set((G?.seats || []).filter(Boolean).map(s => s.name)); return BOTS.find(b => !used.has(b)) || 'Bot'; }
 
+// ---------- reactions ----------
+function sendReact(to, e) {
+  const now = Date.now(); rxSent = rxSent.filter(t => now - t < 10000);
+  if (rxSent.length >= 5) { toast('Easy there — wait a few seconds'); return; }
+  rxSent.push(now);
+  const n = Math.max(now, (rxOut[rxOut.length - 1]?.[0] || 0) + 1);
+  rxOut.push([n, to, e]); rxOut = rxOut.slice(-4);
+  room?.presence({ rx: rxOut });
+  flyReact(ME.pid, e, to === '*' ? 'You → everyone' : 'Sent', true);
+}
+function handleReactions() {
+  for (const p of peers) {
+    if (p.sameTab) continue;
+    const pr = p.presence || {}, rx = Array.isArray(pr.rx) ? pr.rx.slice(-4).filter(r => Array.isArray(r) && typeof r[0] === 'number') : [];
+    const top = rx.reduce((m, r) => Math.max(m, r[0]), 0);
+    if (!rxSeen.has(p.peer)) { rxSeen.set(p.peer, top); continue; }
+    const last = rxSeen.get(p.peer);
+    for (const [n, to, e] of rx.sort((a, b) => a[0] - b[0])) {
+      if (n <= last || !EMO[e] || (to !== ME.pid && to !== '*')) continue;
+      const pid = typeof pr.pid === 'string' ? pr.pid : '', nm = cleanName(pr.nm) || 'Someone';
+      const u = rxUnread.get(pid) || { e, c: 0 }; u.e = e; u.c++; rxUnread.set(pid, u);
+      flyReact(pid, e, `${nm} → ${to === '*' ? 'everyone' : 'you'}`);
+      try { navigator.vibrate?.(60); } catch (err) {}
+    }
+    rxSeen.set(p.peer, Math.max(last, top));
+  }
+}
+function flyReact(pid, e, label, mine) {
+  const plate = [...document.querySelectorAll('[data-rxp]')].find(el => el.dataset.rxp === pid);
+  const r = plate?.getBoundingClientRect();
+  const x = r && r.width ? r.left + r.width / 2 : innerWidth / 2, y = r && r.width && r.top > 0 ? r.top + r.height / 2 : innerHeight * (mine ? .7 : .4);
+  const d = document.createElement('div'); d.className = 'flyrx' + (mine ? ' mine' : '');
+  d.style.left = x + 'px'; d.style.top = y + 'px';
+  const em = document.createElement('b'); em.textContent = EMO[e]; const lb = document.createElement('small'); lb.textContent = label;
+  d.append(em, lb); document.body.appendChild(d); setTimeout(() => d.remove(), 2600);
+  if (!mine) render();
+}
+
 // ---------- modes ----------
 function startSolo() {
   mode = 'solo'; isHost = true;
@@ -1168,6 +1228,7 @@ function becomeHost(saved) {
 
 // ---------- room wiring ----------
 async function onRoomPeers() {
+  handleReactions();
   if (mode === 'solo') { render(); return; }
   // elect host: earliest hs
   const hosts = peers.filter(p => p.presence?.r === 'host' && typeof p.presence.hs === 'number').sort((a, b) => a.presence.hs - b.presence.hs || (a.peer < b.peer ? -1 : 1));
