@@ -264,6 +264,8 @@ header .btn{min-height:38px;padding:6px 12px;font-size:14px}
 .fly .card{--w:42px}
 .hrt{font-size:38px;color:#ff3b5c;text-shadow:0 4px 12px rgba(255,59,92,.5);display:block}
 @keyframes flyup{0%{opacity:0;transform:translate(0,0) rotate(0)}10%{opacity:1}85%{opacity:1}100%{opacity:0;transform:translate(var(--dx),calc(-100vh - 140px)) rotate(var(--r))}}
+.betvote{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;margin:8px 0;padding:10px 12px;border-color:rgba(242,189,79,.6)}
+.betvote .it{display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}.betvote small{color:var(--mute)}
 .bet{font-style:normal;font-size:13px;font-weight:700;color:#ffd6a0;margin-top:2px}
 .betline{margin:-2px 0 8px;font-size:13px;font-weight:700;color:#ffd6a0}.betline.big{font-size:16px;margin:8px 0 0}
 .tables{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
@@ -693,9 +695,9 @@ function botMove(G, p) {
 
 // public view (no hidden info)
 function pub(G, online) {
-  if (G.ph === 'lobby') return { ph: 'lobby', tn: G.tn || '', tb: G.tnBy || '', bx: G.bet || '', pb: G.pub !== false ? 1 : 0, sv: G.sv, R: G.R, st: G.seats.map(s => s ? [s.pid, s.name, s.bot ? 1 : 0] : 0), ak: G.ak, er: G.er };
+  if (G.ph === 'lobby') return { ph: 'lobby', tn: G.tn || '', tb: G.tnBy || '', bx: G.bet || '', bv: G.bv || null, nt: G.nt || null, lk: G.ideaPicked ? 1 : 0, pb: G.pub !== false ? 1 : 0, sv: G.sv, R: G.R, st: G.seats.map(s => s ? [s.pid, s.name, s.bot ? 1 : 0] : 0), ak: G.ak, er: G.er };
   return {
-    ph: G.ph, tn: G.tn || '', tb: G.tnBy || '', bx: G.bet || '', sv: G.sv, R: G.R, rd: G.round, dl: G.dealer, tu: G.turn, sp: G.step,
+    ph: G.ph, tn: G.tn || '', tb: G.tnBy || '', bx: G.bet || '', bv: G.bv || null, nt: G.nt || null, sv: G.sv, R: G.R, rd: G.round, dl: G.dealer, tu: G.turn, sp: G.step,
     nm: G.pl.map(p => p.name), ps: G.pl.map(p => p.pid), bt: G.pl.map(p => p.bot ? 1 : 0),
     on: online || G.pl.map(() => 1),
     hc: G.hands.map(h => h.length), op: G.opened.map(x => x ? 1 : 0), sc: G.scores,
@@ -856,6 +858,7 @@ let isHost = false, hostSince = 0, G = null;
 let hostPeer = null, view = null, peers = [];
 let hand = [], order = [], sel = new Set(), pending = [], fresh = new Set(), handRound = -1, dealAnim = false;
 let myQ = [], nSeq = Date.now(), seenErr = 0, wantSeat = -1;
+const BOOT = Date.now(); let connAt = 0, resumeT = 0, resuming = false, lastHs = 0, betDraft = null, lastNt = null;
 let lastScreen = '', lastM = null, leaveT = 0, lastTopKey = '', lastTopT = 0;
 let modal = null, toastT = 0, botT = 0, lastHandKey = '', resumed = false, armed = null, armT = 0;
 const EMO = ['🔥', '😂', '👍', '👎', '😡', '🤦', '😏', '⏰'];
@@ -884,7 +887,7 @@ async function publish() {
             const k = findKnown(p.pid); if (!k) continue;
             try { h[p.pid] = await sealTo(p.pid, k.pk, G.round + ':' + enc(G.hands[i])); } catch (e) {}
           }
-          await room.presence({ r: 'host', hs: hostSince, pk: PK, g, h }).catch(() => {});
+          await room.presence({ r: 'host', hs: hostSince, bt: BOOT, pk: PK, g, h }).catch(() => {});
         } while (pubAgain);
       } finally { pubBusy = false; }
     }
@@ -917,7 +920,7 @@ function doUndo() {
   const u = undoStack[k]; if (!u) { toast('Nothing to undo'); return; }
   undoStack = undoStack.slice(0, k);
   const o = JSON.parse(u.s);
-  G = { ...o, ak: G.ak, er: G.er, sv: G.sv, pl: G.pl, tn: G.tn, R: G.R, seats: G.seats };
+  G = { ...o, ak: G.ak, er: G.er, sv: G.sv, pl: G.pl, tn: G.tn, tnBy: G.tnBy, bet: G.bet, bv: G.bv, nt: G.nt, ideaPicked: G.ideaPicked, R: G.R, seats: G.seats };
   log(G, `Host undid: ${u.label}`); modal = null; clearTimeout(autoT); autoT = 0;
   toast('Undone: ' + u.label, true); publish();
 }
@@ -981,7 +984,8 @@ function processPeers() {
     for (const a of q) {
       if (!a || typeof a.n !== 'number' || a.n <= (G.ak[pr.pid] || 0)) continue;
       G.ak[pr.pid] = a.n; changed = true;
-      if (G.ph === 'lobby') hostLobbyAct(pr.pid, nm, a);
+      if (a.t === 'bvote') betVote(pr.pid, a);
+      else if (G.ph === 'lobby') hostLobbyAct(pr.pid, nm, a);
       else if (a.t === 'claim') claimSeat(pr.pid, nm, +a.p, a.n);
       else {
         const i = G.pl.findIndex(x => x.pid === pr.pid);
@@ -1023,6 +1027,7 @@ function scheduleBot() {
 function send(a) {
   if (isHost) {
     if (!G) return;
+    if (a.t === 'bvote') { betVote(ME.pid, a); publish(); return; }
     if (G.ph === 'lobby') { hostLobbyAct(ME.pid, ME.name || 'Host', a); publish(); return; }
     if (a.t === 'newgame') { if (mode === 'solo') { startSolo(); return; } G.seats = G.pl.map(p => ({ pid: p.pid, name: p.name, bot: p.bot && !p.away })); G.ph = 'lobby'; publish(); return; }
     if (a.t === 'next') { if (G.ph === 'end') { clearTimeout(autoT); autoT = 0; nextRound(G); } modal = null; publish(); return; }
@@ -1035,7 +1040,7 @@ function send(a) {
     publish(); return;
   }
   if (!room) return;
-  a.n = ++nSeq; myQ.push(a); if (myQ.length > 8) myQ.shift();
+  a.n = ++nSeq; myQ.push(a); if (a.t === 'bvote') { room.presence({ q: myQ }).catch(() => {}); return; } if (myQ.length > 8) myQ.shift();
   room.presence({ q: myQ }).catch(() => {});
   afterLocalMove(a);
 }
@@ -1068,6 +1073,7 @@ function sortCards(cs, how) {
 function render() {
   if (isHost && G && G.ph !== 'lobby') { const i = G.pl.findIndex(p => p.pid === ME.pid); if (i >= 0) { const k = G.round + ':' + G.hands[i].join(','); if (k !== lastHandKey) { lastHandKey = k; setHand(G.hands[i], G.round); } } }
   const v = curView();
+  if (v && !isHost && mode === 'online') { const n = Array.isArray(v.nt) ? +v.nt[0] || 0 : 0; if (lastNt !== null && n > lastNt) toast(String(v.nt[1]).slice(0, 120), true); lastNt = Math.max(lastNt || 0, n); }
   // connection pill
   const pill = $('#conn');
   const live = peers.filter(p => p.kind === 'viewer').length;
@@ -1117,9 +1123,9 @@ function renderLobby(v) {
       <label class="mute" style="font-size:13px;font-weight:700;display:flex;flex-direction:column;gap:4px">Play to<select id="lim0">${[101, 151, 201, 301, 501, 701, 901].map(x => `<option value="${x}" ${x === ((LS.get('c14-rules', {}) || {}).limit || 201) ? 'selected' : ''}>${x} points</option>`).join('')}</select></label></div>
       <div class="row" style="margin-top:12px"><button class="btn gold" data-a="host">Open a table</button><button class="btn" data-a="solo">Practice vs bots</button></div>
       <div class="row" style="margin-top:14px"><input id="code" maxlength="8" placeholder="Table code" autocomplete="off" style="text-transform:uppercase;width:150px"><button class="btn" data-a="join">Join</button></div></div>`;
-  else if (conn === 'wait') side = `<h2>Pulling up <em>a chair…</em></h2><p class="mute">Connecting to table ${esc(room?.code || '')}.</p><div class="row" style="margin-top:16px"><button class="btn" data-a="solo">Practice against bots meanwhile</button></div>`;
+  else if (conn === 'wait' || resuming) side = `<h2>Pulling up <em>a chair…</em></h2><p class="mute">Connecting to table ${esc(room?.code || '')}.</p><div class="row" style="margin-top:16px"><button class="btn" data-a="solo">Practice against bots meanwhile</button></div>`;
   else if (conn === 'off') side = `<h2>Can't reach <em>the table</em></h2><p>The connection to the game server didn't go through. Check your signal and try again.</p><div class="row" style="margin-top:16px"><button class="btn gold" data-a="retry">Try again</button><button class="btn" data-a="solo">Practice against 3 bots</button></div>`;
-  else if (!host) side = `<h2>Table <em>${esc(room?.code || '')}</em></h2><p>Waiting for the host to open this table. Keep this page open — it fills in as soon as they arrive.</p><div class="card-panel">${nameBox}<div class="row" style="margin-top:12px"><button class="btn" data-a="host">I'm the host — open it here</button><button class="btn" data-a="solo">Practice vs bots</button></div></div>`;
+  else if (!host) side = `<h2>Table <em>${esc(room?.code || '')}</em></h2><p>Waiting for the host to open this table. Keep this page open — it fills in as soon as they arrive. If they aren't coming back, you can host instead.</p><div class="card-panel">${nameBox}<div class="row" style="margin-top:12px"><button class="btn" data-a="host">Host here instead</button><button class="btn" data-a="solo">Practice vs bots</button></div></div>`;
   else side = `<h2>${v?.tn ? `<em>${esc(v.tn)}</em>${v.tb ? `<span class="mute" style="display:block;font:700 14px Manrope;margin-top:6px">idea by ${esc(v.tb)} · play to ${R.limit}${v.bx ? ' · 🎲 ' + esc(v.bx) : ''}</span>` : ''}` : isHost ? 'Your table is <em>open</em>' : `<em>${esc(hostName)}</em>'s table`}</h2><p>${isHost ? `Tap a seat to sit, add bots to empty seats, set the house rules, then deal. ${seated < 2 ? 'You need at least 2 players.' : ''}` : mine >= 0 ? `You're seated. Waiting for ${esc(hostName)} to deal.` : 'Pick a seat to play, or stay and watch.'}</p>
     <div class="card-panel">${nameBox}
       ${isHost ? `<div class="row" style="margin-top:12px"><button class="btn gold" data-a="deal">Deal the cards</button><button class="btn" data-a="fill">Fill empty seats with bots</button><button class="btn red" data-a="close">Close table</button></div>` : ''}
@@ -1128,7 +1134,7 @@ function renderLobby(v) {
       <div class="who">${peers.filter(p => p.presence?.nm || p.sameTab).map(p => `<span class="pill">${esc(p.sameTab ? (ME.name || 'You') + ' (you)' : cleanName(p.presence.nm))}${p.presence?.r === 'host' ? ' · host' : ''}</span>`).join('')}</div>
       ${isHost ? `<div class="card-panel" style="margin-top:12px;background:rgba(242,189,79,.1)"><h3>Invite friends</h3><div class="row"><input readonly id="link" value="${esc(shareURL())}" style="flex:1 1 220px"><button class="btn gold" data-a="share">Text the link</button><button class="btn" data-a="copy">Copy</button></div><p class="note">Table code <b style="color:var(--gold);font-size:16px;letter-spacing:.08em">${esc(room?.code || '')}</b>. Keep this page open while you play — your phone runs the table.</p></div>` : ''}
     </div>`;
-  const rulesHTML = conn === 'idle' ? tablesPanel() : host && mode === 'online' && conn === 'on' ? (R.vote !== false ? ideasPanel() : '') + rulesPanel(R, isHost) : host && mode === 'online' ? rulesPanel(R, isHost) : '';
+  const rulesHTML = conn === 'idle' ? tablesPanel() : host && mode === 'online' && conn === 'on' ? betVoteCard(v) + (R.vote !== false ? ideasPanel() : '') + rulesPanel(R, isHost) : host && mode === 'online' ? rulesPanel(R, isHost) : '';
   setH($('#lobby'), `<div class="hero"><div class="felt"><div class="emb"><div class="fan">${fanHTML}<div class="lbl">CATORZE · ١٤</div></div></div>${seatHTML}</div><div class="side">${side}</div></div>${rulesHTML}`);
 }
 
@@ -1239,7 +1245,7 @@ function renderGame(v) {
     meHTML = `<section class="me"><div class="coach"><b>You're watching.</b> ${cl.length ? 'If you were playing, tap your name to get your seat and cards back. You can also take over a bot.' : 'Every seat is in use. The host can seat you next game.'}</div>
       <div class="acts">${cl.map(x => `<button class="btn gold" data-a="claim" data-p="${x.i}">${v.bt[x.i] ? `Take over ${esc(x.nm)}'s seat` : `I'm ${esc(x.nm)} — get my seat back`}</button>`).join('')}</div></section>`;
   }
-  setH($('#game'), `<section class="opps" style="--n:${others.length}">${opps}</section>${center}${tableHTML}${meHTML}`);
+  setH($('#game'), `<section class="opps" style="--n:${others.length}">${opps}</section>${betVoteCard(v)}${center}${tableHTML}${meHTML}`);
   if (me >= 0) layoutHand();
 }
 
@@ -1322,7 +1328,8 @@ function renderModal(v) {
     const conf = (a, label, cls) => `<button class="btn ${armed === a ? 'red' : cls || ''}" data-a="${a}">${armed === a ? 'Tap again to confirm' : label}</button>`;
     const inG = G.ph !== 'lobby';
     body = `<button class="btn x" data-a="closem">Close</button><h2>Host controls</h2>
-      <label class="mute" for="tn" style="font-size:13px;font-weight:700;display:block;margin-top:12px">Table name</label><div class="row" style="margin-top:4px"><input id="tn" maxlength="24" placeholder="e.g. Sunday Night 14" value="${esc(G.tn || '')}" style="flex:1"></div>
+      <label class="mute" for="tnm" style="font-size:13px;font-weight:700;display:block;margin-top:12px">Table name</label><div class="row" style="margin-top:4px"><input id="tnm" maxlength="24" placeholder="e.g. Sunday Night 14" value="${esc(G.tn || '')}" style="flex:1"></div>
+      ${betEditor()}
       ${inG ? `<h3 style="font-size:22px;color:var(--gold);margin:16px 0 6px">Players</h3><div class="res" style="margin:0">${G.pl.map((p, i) => `<div class="resrow" style="grid-template-columns:minmax(0,1fr) auto"><div><b>${esc(p.name)}</b> <span class="mute" style="font-size:13px">${p.bot ? (p.away ? 'bot covering' : 'bot') : isLive(p.pid) ? 'connected' : 'away'} · ${G.hands[i]?.length ?? 0} cards · ${G.scores[i]} pts</span></div>${!p.bot && !isLive(p.pid) ? `<button class="btn" data-a="h-bot" data-p="${i}">Bot plays for now</button>` : ''}</div>`).join('')}</div>
       <p class="note">Anyone who lost their seat can tap their name on their own screen to get it back with the same cards.</p>` : ''}
       ${inG && undoStack.length ? `<div class="card-panel" style="margin-top:14px"><b>Undo will reverse:</b> ${esc(lastUndo().label)}${lastUndo().human ? '' : ' (bot)'}<div class="row" style="margin-top:8px"><button class="btn gold" data-a="undo">↶ Undo it</button><span class="mute" style="font-size:13px">Tap again to keep going back, one move at a time.</span></div></div>` : ''}
@@ -1396,7 +1403,12 @@ document.addEventListener('click', e => {
   e.stopPropagation();
   switch (a) {
     case 'help': modal = 'help'; render(); break;
-    case 'hostm': modal = 'host'; render(); break;
+    case 'hostm': betDraft = null; modal = 'host'; render(); break;
+    case 'bset': if (isHost && G && G.ph !== 'over') { setBet($('#bxm')?.value); G.bv = null; betDraft = null; publish(); } break;
+    case 'bput': if (isHost && G && G.ph !== 'over') { const x = cleanBet($('#bxm')?.value); if (!x) { toast('Type the bet first'); break; } G.bv = { id: Date.now(), x, v: {} }; betDraft = null; modal = null; notice(`New bet up for a vote: ${x}`); publish(); } break;
+    case 'bend': if (isHost && G?.bv) { endBetVote(); publish(); } break;
+    case 'bvote': if (v?.bv) send({ t: 'bvote', id: v.bv.id, v: +t.dataset.v }); break;
+    case 'letvote': if (isHost && G) { G.ideaPicked = false; publish(); } break;
     case 'postidea': { const n = cleanMsg($('#sgn')?.value).slice(0, 24); if (!n) { toast('Type a name for your idea'); break; } mySg = [n, +($('#sgt')?.value || 201), Date.now(), cleanMsg($('#sgb')?.value).slice(0, 60)]; sgDraft = { n: '', t: 201, b: '' }; room?.presence({ sg: mySg }); saveIdeas(); toast('Idea posted — get the votes in', true); render(); break; }
     case 'unidea': mySg = null; room?.presence({ sg: null }); saveIdeas(); render(); break;
     case 'vote': { const o = t.dataset.o, val = +t.dataset.v; if (myVt[o] === val) delete myVt[o]; else myVt[o] = val; room?.presence({ vt: { ...myVt } }); saveIdeas(); render(); break; }
@@ -1483,7 +1495,8 @@ document.addEventListener('input', e => {
   }
 });
 document.addEventListener('input', e => {
-  if (e.target.id === 'tn' && isHost && G) { G.tn = String(e.target.value).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, '').slice(0, 24); publish(); }
+  if (e.target.id === 'bxm') { betDraft = e.target.value; return; }
+  if ((e.target.id === 'tn' || e.target.id === 'tnm') && isHost && G) { G.tnBy = ''; lockIdea(); G.tn = String(e.target.value).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, '').slice(0, 24); publish(); }
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'sgt') { sgDraft.t = +e.target.value; return; }
@@ -1518,13 +1531,39 @@ function ideas() {
     for (const k in vt) { const it = list.find(x => x.pid === k); if (it) { if (vt[k] === 1) it.up++; else if (vt[k] === -1) it.down++; } } }
   return list.sort((x, y) => (y.up - y.down) - (x.up - x.down) || x.t - y.t).slice(0, 4);
 }
-function applyIdea(it) { if (!it || !G) return; G.tn = it.name; G.tnBy = it.by; G.R.limit = it.to; G.bet = it.bet || ''; }
+function applyIdea(it) { if (!it || !G) return; G.tn = it.name; G.tnBy = it.by; G.R.limit = it.to; G.bet = it.bet || G.bet || ''; }
+const cleanBet = t => maskBad(cleanMsg(t)).slice(0, 60);
+function notice(t) { G.nt = [Math.max(Date.now(), (G.nt?.[0] || 0) + 1), t]; if (G.ph !== 'lobby') log(G, t); }
+function lockIdea() { if (G.ph !== 'lobby' || ideas().length) G.ideaPicked = true; }
+const voters = () => (G.ph === 'lobby' ? G.seats : G.pl).filter(p => p && !p.bot && isLive(p.pid)).map(p => p.pid);
+function setBet(t) { t = cleanBet(t); if (t === (G.bet || '')) return; G.bet = t; lockIdea(); notice(t ? `The host set the bet: ${t}` : 'The host removed the bet'); }
+function endBetVote() {
+  const b = G.bv; if (!b) return; const vs = Object.values(b.v), up = vs.filter(x => x > 0).length, dn = vs.length - up;
+  G.bv = null; if (up > dn) { G.bet = b.x; lockIdea(); }
+  notice(up > dn ? `Bet approved ${up}–${dn}: ${b.x}` : `Bet voted down ${up}–${dn}: ${b.x}`);
+}
+function betVote(pid, a) {
+  const b = G.bv, list = G.ph === 'lobby' ? G.seats : G.pl;
+  if (!b || b.id !== +a.id || ![1, -1].includes(a.v) || !list.some(p => p && !p.bot && p.pid === pid)) return;
+  b.v[pid] = a.v; if (voters().every(p => b.v[p])) endBetVote();
+}
+function betVoteCard(v) {
+  const b = v?.bv; if (!b || typeof b.v !== 'object' || !b.v) return '';
+  const vs = Object.values(b.v), up = vs.filter(x => x > 0).length, mine = b.v[ME.pid], can = v.ps ? myIdx(v) >= 0 : (v.st || []).some(x => x && x[0] === ME.pid);
+  return `<section class="card-panel betvote"><div class="it"><b>🎲 New bet: ${esc(b.x)}</b><small>${can ? (mine ? 'You voted. Waiting for the others.' : 'Do you accept it?') : 'Players at the table are voting.'}</small></div>
+    <div class="vt">${can ? `<button class="vbtn ${mine === 1 ? 'on' : ''}" data-a="bvote" data-v="1">👍 ${up}</button><button class="vbtn ${mine === -1 ? 'on dn' : ''}" data-a="bvote" data-v="-1">👎 ${vs.length - up}</button>` : `👍 ${up} · 👎 ${vs.length - up}`}${isHost ? '<button class="vbtn" data-a="bend">End vote</button>' : ''}</div></section>`;
+}
+function betEditor() {
+  const over = G.ph === 'over'; if (over) return '<p class="note">The game is over, so the bet is final. Start a new game to change it.</p>';
+  return `<label class="mute" for="bxm" style="font-size:13px;font-weight:700;display:block;margin-top:12px">The bet</label><div class="row" style="margin-top:4px"><input id="bxm" maxlength="60" placeholder="e.g. loser buys knafeh" value="${esc(betDraft ?? G.bet ?? '')}" style="flex:1 1 200px"></div>
+    <div class="row" style="margin-top:8px"><button class="btn ${G.R.vote === false ? 'gold' : ''}" data-a="bset">Set it now</button>${G.R.vote !== false ? `<button class="btn gold" data-a="bput">${G.bv ? 'Replace the vote' : 'Put it to a vote'}</button>` : ''}</div>${betVoteCard(curView())}`;
+}
 function saveIdeas() { if (room) LS.set('c14-idea-' + room.code, { sg: mySg, vt: myVt }); }
 function loadIdeas() { const d = room ? LS.get('c14-idea-' + room.code, null) : null; mySg = d?.sg || null; myVt = d?.vt || {}; if (room && (mySg || Object.keys(myVt).length)) room.presence({ sg: mySg, vt: { ...myVt } }); }
 function ideasPanel() {
   const L = ideas(), full = L.length >= 4 && !mySg;
   return `<section class="card-panel"><h3>Name the championship · سمّي البطولة</h3>
-    <p class="note" style="margin-top:0">Everyone can post one idea — a name, the points you play to, and a bet. Vote 👍 or 👎. The top idea becomes the championship when the host deals.</p>
+    <p class="note" style="margin-top:0">Everyone can post one idea — a name, the points you play to, and a bet. Vote 👍 or 👎. ${curView()?.lk ? 'The host has locked in the current name and bet.' : 'The top idea becomes the championship when the host deals.'}</p>${isHost && G?.ideaPicked ? '<button class="btn" data-a="letvote" style="margin-bottom:10px">Let the top idea win instead</button>' : ''}
     <div class="ideas">${L.map((it, i) => `<div class="idea ${i === 0 && it.up - it.down >= 0 ? 'lead' : ''}"><div class="it"><b>${esc(it.name)}</b><span>play to ${it.to}</span>${it.bet ? `<em class="bet">🎲 Bet: ${esc(it.bet)}</em>` : ''}<small>by ${esc(it.by)}${i === 0 && it.up - it.down >= 0 ? ' · leading 👑' : ''}</small></div>
       <div class="vt"><button class="vbtn ${myVt[it.pid] === 1 ? 'on' : ''}" data-a="vote" data-o="${esc(it.pid)}" data-v="1" aria-label="Thumbs up">👍 ${it.up}</button><button class="vbtn ${myVt[it.pid] === -1 ? 'on dn' : ''}" data-a="vote" data-o="${esc(it.pid)}" data-v="-1" aria-label="Thumbs down">👎 ${it.down}</button>${isHost ? `<button class="vbtn" data-a="useidea" data-o="${esc(it.pid)}">Use</button>` : ''}${it.pid === ME.pid ? '<button class="vbtn" data-a="unidea">Remove</button>' : ''}</div></div>`).join('') || '<p class="mute" style="margin:0">No ideas yet — post the first one.</p>'}</div>
     ${full ? '<p class="note">4 ideas posted — vote on these.</p>' : `<div class="row" style="margin-top:10px"><input id="sgn" maxlength="24" placeholder="${mySg ? 'Change your idea' : 'Championship name, e.g. Sunday Showdown'}" value="${esc(sgDraft.n)}" style="flex:1 1 170px"><select id="sgt">${TARGETS.map(x => `<option value="${x}" ${x === sgDraft.t ? 'selected' : ''}>to ${x}</option>`).join('')}</select></div>
@@ -1684,9 +1723,10 @@ function becomeHost(saved) {
   if (!ME.name && !saved) { toast('Type your name first'); $('#nm')?.focus(); return; }
   if (!room) { const code = newCode(); history.replaceState(null, '', '#' + code); connect(code); }
   if (!KP) { toast('This browser is too old to deal cards privately. Update it, or practice vs bots.'); return; }
+  if (!saved && room && peers.some(p => !p.sameTab && p.presence?.r === 'host')) { mode = 'online'; toast('Someone is already hosting — joining them'); onRoomPeers(); return; }
   mode = 'online'; isHost = true;
   if (saved) { G = saved.G; hostSince = saved.hs; }
-  else { G = newTable(LS.get('c14-rules', null)); G.tn = LS.get('c14-tn', '') || ''; hostSince = Date.now(); G.seats[0] = { pid: ME.pid, name: ME.name, bot: false }; }
+  else { G = newTable(LS.get('c14-rules', null)); G.tn = LS.get('c14-tn', '') || ''; hostSince = Math.max(Date.now(), lastHs + 1); resumed = true; G.seats[0] = { pid: ME.pid, name: ME.name, bot: false }; }
   G.ak ||= {}; G.er ||= {};
   room.presence({ r: 'host', nm: ME.name, pid: ME.pid, pk: PK, q: null }).catch(() => {});
   processPeers(); publish();
@@ -1697,10 +1737,16 @@ async function onRoomPeers() {
   handleReactions(); handleChat(); sendOutbox();
   if (mode === 'solo') { render(); return; }
   // elect host: earliest hs
-  const hosts = peers.filter(p => p.presence?.r === 'host' && typeof p.presence.hs === 'number').sort((a, b) => a.presence.hs - b.presence.hs || (a.peer < b.peer ? -1 : 1));
+  const hosts = peers.filter(p => p.presence?.r === 'host' && typeof p.presence.hs === 'number').sort((a, b) => b.presence.hs - a.presence.hs || (b.presence.bt || 0) - (a.presence.bt || 0) || (a.peer < b.peer ? -1 : 1));
+  hosts.forEach(p => { if (p.presence.hs < Date.now() + 864e5) lastHs = Math.max(lastHs, p.presence.hs); });
   const h = hosts[0] || null;
   if (isHost) {
-    if (h && !h.sameTab) { isHost = false; G = null; toast('Another table was already open — joining it'); room.presence({ r: 'p', hs: null, g: null, h: null }).catch(() => {}); }
+    if (h && !h.sameTab) {
+      isHost = false; G = null; clearTimeout(botT); clearTimeout(autoT); autoT = 0; undoStack = []; modal = null; myQ = [];
+      hand = []; order = []; pending = []; sel.clear(); handRound = -1; lastHandKey = ''; resumed = true; LS.del('c14-host');
+      toast(`${cleanName(h.presence.nm) || 'Someone else'} is hosting now — you joined their table`, true);
+      room.presence({ r: 'p', hs: null, bt: null, g: null, h: null, q: [] }).catch(() => {});
+    }
     else { processPeers(); render(); return; }
   }
   hostPeer = h && !h.sameTab ? h : null;
@@ -1710,8 +1756,13 @@ async function onRoomPeers() {
   // auto-resume a table this browser was hosting
   if (!hostPeer && !isHost) {
     const saved = LS.get('c14-host', null);
-    if (saved && saved.G && saved.code === room?.code && Date.now() - saved.t < 12 * 3600e3 && !resumed) { resumed = true; becomeHost(saved); toast('Your table is back', true); return; }
+    resuming = !!(saved && saved.G && saved.code === room?.code && Date.now() - saved.t < 12 * 3600e3 && !resumed);
+    // look for a newer host before taking the table back
+    if (!room.connected()) connAt = 0; else connAt ||= Date.now();
+    if (resuming && (!connAt || Date.now() - connAt < 1500)) { clearTimeout(resumeT); resumeT = setTimeout(onRoomPeers, 500); render(); return; }
+    if (resuming) { resumed = true; resuming = false; becomeHost(saved); toast('Your table is back', true); return; }
   }
+  if (hostPeer) { resuming = false; resumed = true; const sv = LS.get('c14-host', null); if (sv && sv.code === room.code && hostPeer.presence.pid !== ME.pid) LS.del('c14-host'); }
   if (view && hostPeer) {
     // drop acked actions
     const ak = view.ak?.[ME.pid] || 0;
