@@ -77,6 +77,7 @@ header .btn{min-height:38px;padding:6px 12px;font-size:14px}
   <span class="pill" id="conn"><span class="dot"></span><span>Connecting…</span></span>
   <button class="btn" id="btnScores" data-a="scores" hidden>Scores</button>
   <button class="btn" id="btnLeave" data-a="leave" hidden>Leave practice</button>
+  <button class="btn" id="btnUndo" data-a="undo" hidden>↶ Undo</button>
   <button class="btn gold" id="btnHost" data-a="hostm" hidden>Host</button>
   <button class="btn" data-a="help">Rules</button>
 </div></header>
@@ -191,6 +192,12 @@ header .btn{min-height:38px;padding:6px 12px;font-size:14px}
 .flyrx.mine b{font-size:48px}
 .flyrx small{margin-top:4px;font:800 13px Manrope;background:rgba(3,22,16,.92);border:1px solid var(--gold);color:var(--gold);padding:4px 10px;border-radius:999px;white-space:nowrap}
 @keyframes rxfly{0%{opacity:0;transform:translate(-50%,-50%) scale(.3)}14%{opacity:1;transform:translate(-50%,-50%) scale(1.25)}24%{transform:translate(-50%,-50%) scale(1)}75%{opacity:1;transform:translate(-50%,-90%)}100%{opacity:0;transform:translate(-50%,-140%)}}
+.crown{font-size:15px;margin-inline-end:2px}
+.crownbig{font-size:54px;line-height:1;margin-bottom:6px;animation:pop .6s cubic-bezier(.2,1.6,.4,1)}
+@keyframes pop{from{transform:scale(.2);opacity:0}}
+.modal .lead{font-size:16px;font-weight:700;color:var(--ink);margin:6px 0 0}
+.readyrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.readyrow .pill.ok{background:rgba(78,227,154,.15);border-color:rgba(127,255,208,.5);color:#d6fff0}
 .toast{position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:50;background:#2a0a10;border:1px solid #ff9aa9;color:#ffd5dc;padding:10px 16px;border-radius:12px;font-weight:700;max-width:92vw;box-shadow:0 12px 30px rgba(0,0,0,.5);animation:tin .25s}
 .toast.ok{background:#0b2a1f;border-color:#7fffd0;color:#d6fff0}
 @keyframes tin{from{opacity:0;transform:translate(-50%,-10px)}}
@@ -342,7 +349,7 @@ function deal(G) {
   G.redeals = 0;
   G.turn = first; G.step = 'play'; G.mu = -1;
   G.ts = { o0: false, laid: false, ao: false };
-  G.ph = 'play'; G.re = null;
+  G.ph = 'play'; G.re = null; G.rdyl = null;
   log(G, `Round ${G.round}: ${G.pl[G.dealer].name} dealt — ${G.pl[first].name} starts with 15`);
 }
 
@@ -358,6 +365,11 @@ function nextTurn(G) {
   G.ts = { o0: G.opened[G.turn], laid: false, ao: false };
 }
 
+function blocked(G) {
+  const d = G.pl.map(() => 0);
+  G.hist.push(d); G.re = { w: -1, one: false, d, hv: G.hands.map(enc), st: 0 };
+  log(G, 'The deck ran dry — no winner this round'); G.ph = 'end'; return null;
+}
 function finish(G, p) {
   const R = G.R, one = !G.ts.o0 && !G.ts.ao;
   const d = G.pl.map((_, i) => {
@@ -367,7 +379,8 @@ function finish(G, p) {
   });
   d.forEach((x, i) => G.scores[i] += x);
   G.hist.push(d);
-  G.re = { w: p, one, d, hv: G.hands.map(enc) };
+  G.streak = G.streak && G.streak.p === p ? { p, n: G.streak.n + 1 } : { p, n: 1 };
+  G.re = { w: p, one, d, hv: G.hands.map(enc), st: G.streak.n };
   log(G, one ? `${G.pl[p].name} went out in ONE SHOT! −${R.one}` : `${G.pl[p].name} went out! −${R.win}`);
   G.ph = G.scores.some(s => s >= R.limit) ? 'over' : 'end';
   return null;
@@ -383,7 +396,7 @@ function act(G, p, a) {
     case 'draw': {
       if (G.step !== 'draw') return 'You already picked up a card';
       refill(G);
-      if (!G.stock.length) return 'No cards left in the stock';
+      if (!G.stock.length) return blocked(G);
       H.push(G.stock.pop()); G.step = 'play';
       log(G, `${nm} drew from the stock`); return null;
     }
@@ -453,6 +466,7 @@ function act(G, p, a) {
       if (G.mu >= 0 && H.includes(G.mu)) return `Use the ${cname(G.mu)} you took, or put it back`;
       H.splice(H.indexOf(a.c), 1); G.discard.push(a.c);
       log(G, `${nm} discarded the ${cname(a.c)}`);
+      if (!G.stock.length) refill(G);
       if (!H.length) return finish(G, p);
       nextTurn(G); return null;
     }
@@ -552,7 +566,7 @@ function pub(G, online) {
     hc: G.hands.map(h => h.length), op: G.opened.map(x => x ? 1 : 0), sc: G.scores,
     dt: enc(G.discard.slice(-5)), dn: G.discard.length, sk: G.stock.length,
     ml: G.melds.map(m => [m.id, m.o, m.k === 'set' ? 0 : 1, enc(m.c)]),
-    lg: G.log.slice(-4), mu: G.mu >= 0 ? enc([G.mu]) : '', hi: G.hist.slice(-12), re: G.re, ak: G.ak, er: G.er
+    lg: G.log.slice(-4), rdyl: G.ph === 'end' ? (G.rdyl || null) : null, mu: G.mu >= 0 ? enc([G.mu]) : '', hi: G.hist.slice(-12), re: G.re, ak: G.ak, er: G.er
   };
 }
 
@@ -659,7 +673,7 @@ let hand = [], order = [], sel = new Set(), pending = [], fresh = new Set(), han
 let myQ = [], nSeq = Date.now(), seenErr = 0, wantSeat = -1;
 let modal = null, toastT = 0, botT = 0, lastHandKey = '', resumed = false, armed = null, armT = 0;
 const EMO = ['🔥', '😂', '👍', '👎', '😡', '🤦', '😏', '⏰'];
-let rxOut = [], rxSent = [], reactTo = null; const rxSeen = new Map(), rxUnread = new Map();
+let rxOut = [], rxSent = [], reactTo = null, undoStack = [], hostRdy = -1, myRdy = -1, autoT = 0; const rxSeen = new Map(), rxUnread = new Map();
 const known = new Map(); // pid -> {pk, nm, peer}
 
 // ---------- host side ----------
@@ -693,8 +707,31 @@ async function publish() {
 }
 function findKnown(pid) { for (const k of known.values()) if (k.pid === pid && k.live) return k; return null; }
 
+function snapG() { return JSON.stringify({ ...G, ak: undefined, er: undefined }); }
+function pushUndo(s0, human) { if (G.ph === 'lobby') return; undoStack = undoStack.filter(u => u.rd === G.round); undoStack.push({ s: s0, rd: JSON.parse(s0).round, label: G.log[G.log.length - 1] || 'last move', human }); if (undoStack.length > 15) undoStack.shift(); }
+function lastUndo() { for (let j = undoStack.length - 1; j >= 0; j--) if (undoStack[j].human) return undoStack[j]; return undoStack[undoStack.length - 1]; }
+function doUndo() {
+  undoStack = undoStack.filter(u => u.rd === G.round || G.ph === 'end' || G.ph === 'over');
+  let k = -1; for (let j = undoStack.length - 1; j >= 0; j--) if (undoStack[j].human) { k = j; break; }
+  if (k < 0) k = undoStack.length - 1;
+  const u = undoStack[k]; if (!u) { toast('Nothing to undo'); return; }
+  undoStack = undoStack.slice(0, k);
+  const o = JSON.parse(u.s);
+  G = { ...o, ak: G.ak, er: G.er, sv: G.sv, pl: G.pl, tn: G.tn, R: G.R, seats: G.seats };
+  log(G, `Host undid: ${u.label}`); modal = null; clearTimeout(autoT); autoT = 0;
+  toast('Undone: ' + u.label, true); publish();
+}
+function checkReady() {
+  if (!G || G.ph !== 'end') return false;
+  const r = G.pl.map(p => p.bot || !isLive(p.pid) ? 1 : p.pid === ME.pid ? (hostRdy === G.round ? 1 : 0) : (findKnown(p.pid)?.rdy === G.round ? 1 : 0));
+  const ch = JSON.stringify(r) !== JSON.stringify(G.rdyl); G.rdyl = r;
+  if (r.every(Boolean) && !autoT) autoT = setTimeout(() => { autoT = 0; if (G && G.ph === 'end') { nextRound(G); modal = null; publish(); } }, 2500);
+  return ch;
+}
 function hostAct(p, a, pid) {
+  const s0 = snapG();
   const err = act(G, p, a);
+  if (!err) pushUndo(s0, true);
   if (err && pid && pid !== ME.pid) G.er[pid] = [a.n || 0, err];
   return err;
 }
@@ -734,7 +771,8 @@ function processPeers() {
     const nm = cleanName(pr.nm) || 'Player';
     const prev = known.get(p.peer);
     if (!prev || prev.pk !== pr.pk) changed = true;
-    known.set(p.peer, { pid: pr.pid, pk: typeof pr.pk === 'string' ? pr.pk : '', nm, live: true });
+    if (prev && prev.rdy !== pr.rdy) changed = true;
+    known.set(p.peer, { pid: pr.pid, pk: typeof pr.pk === 'string' ? pr.pk : '', nm, live: true, rdy: pr.rdy });
     // keep names fresh
     if (G.ph === 'lobby') { const s = G.seats.find(s => s && s.pid === pr.pid); if (s && s.name !== nm) { s.name = nm; changed = true; } }
     // a returning human takes their seat back from a bot
@@ -754,6 +792,7 @@ function processPeers() {
   }
   for (const [peer, k] of known) if (!k.live) { known.delete(peer); changed = true; }
   if (autoReclaim()) changed = true;
+  if (checkReady()) changed = true;
   if (changed) publish();
 }
 function parseAct(a) {
@@ -773,7 +812,9 @@ function scheduleBot() {
   if (!isHost || !G || G.ph !== 'play' || !G.pl[G.turn]?.bot) return;
   botT = setTimeout(() => {
     if (!G || G.ph !== 'play' || !G.pl[G.turn]?.bot) return;
+    const s0 = snapG(), who = G.pl[G.turn].name;
     try { botMove(G, G.turn); } catch (e) { console.error(e); }
+    pushUndo(s0, false); undoStack[undoStack.length - 1].label = `${who}'s turn`;
     publish();
   }, G.step === 'draw' ? 900 : 1300);
 }
@@ -784,12 +825,13 @@ function send(a) {
     if (!G) return;
     if (G.ph === 'lobby') { hostLobbyAct(ME.pid, ME.name || 'Host', a); publish(); return; }
     if (a.t === 'newgame') { if (mode === 'solo') { startSolo(); return; } G.seats = G.pl.map(p => ({ pid: p.pid, name: p.name, bot: p.bot && !p.away })); G.ph = 'lobby'; publish(); return; }
-    if (a.t === 'next') { if (G.ph === 'end') nextRound(G); modal = null; publish(); return; }
+    if (a.t === 'next') { if (G.ph === 'end') { clearTimeout(autoT); autoT = 0; nextRound(G); } modal = null; publish(); return; }
     if (a.t === 'claim') { claimSeat(ME.pid, ME.name || 'Host', a.p); const e = G.er[ME.pid]; if (e) { toast(e[1]); delete G.er[ME.pid]; } publish(); return; }
     const i = G.pl.findIndex(p => p.pid === ME.pid);
     if (i < 0) { toast('You are watching this game'); return; }
+    const s0 = snapG();
     const err = act(G, i, a);
-    if (err) toast(err); else afterLocalMove(a);
+    if (err) toast(err); else { afterLocalMove(a); pushUndo(s0, true); }
     publish(); return;
   }
   if (!room) return;
@@ -834,6 +876,8 @@ function render() {
   $('#btnScores').hidden = !(v && v.ph && v.ph !== 'lobby');
   $('#btnLeave').hidden = mode !== 'solo';
   $('#btnHost').hidden = !(isHost && G && mode === 'online');
+  const uv = isHost && G && G.ph !== 'lobby' && undoStack.some(u => u.rd === G.round);
+  $('#btnUndo').hidden = !uv; if (uv) $('#btnUndo').title = 'Undo: ' + lastUndo().label;
   const tn = v?.tn || ''; const sub = $('.logo small'); if (sub) sub.textContent = tn ? tn : '14 · the Lebanese rummy table';
   const inGame = v && v.ph && v.ph !== 'lobby';
   $('#lobby').style.display = inGame ? 'none' : 'block';
@@ -911,10 +955,11 @@ function renderGame(v) {
   // opponents
   const opps = others.map(i => {
     const meta = [`${v.hc[i]} cards`, `${v.sc[i]} pts`];
+    const lead = (v.hi || []).length && v.sc[i] === Math.min(...v.sc) ? '<span class="crown" title="Leader">👑</span>' : '';
     const pid = v.ps[i], u = rxUnread.get(pid), canRx = mode === 'online' && !v.bt[i];
     return `<div class="opp ${v.tu === i && v.ph === 'play' ? 'turn' : ''}" data-rxp="${esc(pid)}" ${canRx ? `data-a="react" data-pid="${esc(pid)}" data-nm="${esc(v.nm[i])}" role="button" tabindex="0" aria-label="Send ${esc(v.nm[i])} a reaction"` : ''}>
       ${u ? `<span class="rxb">${u.e != null ? EMO[u.e] : ''}${u.c > 1 ? '<small>×' + u.c + '</small>' : ''}</span>` : canRx ? '<span class="rxh">tap to react</span>' : ''}
-      <div class="nm"><span>${esc(v.nm[i])}</span></div>
+      <div class="nm">${lead}<span>${esc(v.nm[i])}</span></div>
       ${fan(Array(Math.min(v.hc[i], 15)).fill(null), true)}
       <div class="meta"><span>${meta.join(' · ')}</span>${v.bt[i] ? '<span class="badge">bot</span>' : ''}${!v.on[i] ? '<span class="badge r">away</span>' : ''}${v.op[i] ? '<span class="badge g">opened</span>' : ''}${v.dl === i ? '<span class="badge">dealer</span>' : ''}</div>
       ${isHost && mode === 'online' && !v.bt[i] && !v.on[i] ? `<button class="btn takeover" data-a="takeover" data-p="${i}">Let a bot play for now</button>` : ''}
@@ -927,9 +972,9 @@ function renderGame(v) {
   else ptitle = `<em>${esc(v.nm[v.tu])}</em> is playing`;
   const stockCards = Math.min(3, Math.ceil(v.sk / 30));
   const center = `<div class="center">
-    <button class="pile ${canDraw && v.sk ? 'can' : ''}" data-a="draw" ${canDraw ? '' : 'tabindex="-1"'} aria-label="Draw from stock"><div class="stack">${v.sk ? Array.from({ length: Math.max(1, stockCards) }, (_, k) => cardHTML(null, { back: true, style: `transform:translate(${k * 2}px,${-k * 2}px)` })).join('') : '<div class="empty-slot"></div>'}</div><small>Stock · ${v.sk}</small></button>
+    <button class="pile ${canDraw ? 'can' : ''}" data-a="draw" ${canDraw ? '' : 'tabindex="-1"'} aria-label="Draw from stock"><div class="stack">${v.sk ? Array.from({ length: Math.max(1, stockCards) }, (_, k) => cardHTML(null, { back: true, style: `transform:translate(${k * 2}px,${-k * 2}px)` })).join('') : '<div class="empty-slot"></div>'}</div><small>${v.sk ? 'Stock · ' + v.sk : v.dn > 1 ? 'Tap to reshuffle' : 'Stock · 0'}</small></button>
     <button class="pile disc ${canDraw && v.dn ? 'can' : ''}" data-a="take" ${canDraw ? '' : 'tabindex="-1"'} aria-label="Take the discard"><div class="stack">${disc.length ? disc.slice(-3).map((c, k, a) => cardHTML(c, { style: `left:${k * 12}px;transform:rotate(${(k - a.length + 1) * 6}deg)`, cls: k === a.length - 1 ? 'new' : '' })).join('') : '<div class="empty-slot"></div>'}</div><small>Discard · ${v.dn}</small></button>
-    <div class="prompt"><h2>${ptitle}</h2>${v.ph !== 'play' ? `<div class="row" style="margin-top:8px"><button class="btn" data-a="results">See results</button>${isHost ? (v.ph === 'over' ? '<button class="btn gold" data-a="newgame">New game</button>' : '<button class="btn gold" data-a="next">Deal next round</button>') : ''}</div>` : ''}<div class="lg">${v.lg.slice(-3).map(l => `<div>${esc(l)}</div>`).join('')}</div></div>
+    <div class="prompt"><h2>${ptitle}</h2>${v.ph !== 'play' ? `<div class="row" style="margin-top:8px"><button class="btn" data-a="results">See results</button>${v.ph === 'end' && me >= 0 && !imReady(v) ? '<button class="btn gold" data-a="ready">I\'m ready ✓</button>' : ''}${isHost ? (v.ph === 'over' ? '<button class="btn gold" data-a="newgame">New game</button>' : '<button class="btn" data-a="next">Deal now</button>') : ''}</div>` : ''}<div class="lg">${v.lg.slice(-3).map(l => `<div>${esc(l)}</div>`).join('')}</div></div>
   </div>`;
   // table melds by owner
   const byOwner = [];
@@ -951,7 +996,7 @@ function renderGame(v) {
     const showCards = order.filter(c => !inPend.has(c));
     const acts = [];
     if (myTurn && v.sp === 'draw') {
-      acts.push(`<button class="btn gold" data-a="draw" ${v.sk ? '' : 'disabled'}>Draw · اسحب</button>`);
+      acts.push(`<button class="btn gold" data-a="draw">Draw · اسحب</button>`);
       acts.push(`<button class="btn" data-a="take" ${v.dn ? '' : 'disabled'}>Take ${top != null ? esc(cname(top)) : 'discard'}</button>`);
     } else if (myTurn) {
       const selV = selArr.length >= 3 ? analyze(selArr, R) : null;
@@ -965,7 +1010,7 @@ function renderGame(v) {
     const stp = (on, t, ar) => `<span class="${on ? 'on' : ''}">${t} <i>${ar}</i></span>`;
     const steps = myTurn ? `<div class="steps">${stp(v.sp === 'draw', '1 · Draw', 'اسحب')}${stp(v.sp === 'play', '2 · Group & go down', 'انزل')}${stp(v.sp === 'play', '3 · Throw one', 'ارمي')}</div>` : '';
     meHTML = `<section class="me ${myTurn ? 'turn' : ''}">
-      <div class="mehead"><b>${esc(v.nm[me])}</b><span class="badge">${v.sc[me]} pts</span>${opened ? '<span class="badge g">opened</span>' : '<span class="badge">not opened</span>'}${v.dl === me ? '<span class="badge">dealer</span>' : ''}
+      <div class="mehead">${(v.hi || []).length && v.sc[me] === Math.min(...v.sc) ? '<span class="crown">👑</span>' : ''}<b>${esc(v.nm[me])}</b><span class="badge">${v.sc[me]} pts</span>${opened ? '<span class="badge g">opened</span>' : '<span class="badge">not opened</span>'}${v.dl === me ? '<span class="badge">dealer</span>' : ''}
         <div class="sp">${mode === 'online' ? '<button class="btn" data-a="react" data-pid="*" data-nm="everyone">React</button>' : ''}<button class="btn" data-a="sort" data-h="suit">By suit</button><button class="btn" data-a="sort" data-h="rank">By rank</button>${sel.size ? '<button class="btn" data-a="clear">Clear</button>' : ''}</div></div>
       ${steps}<div class="coach">${hint}</div>
       ${pending.length ? `<div class="pend">${pend}</div>` : ''}
@@ -1013,15 +1058,18 @@ function renderModal(v) {
   if (!m) { setH(ov, ''); return; }
   let body = '';
   if (m === 'round' && v && v.re) {
-    const re = v.re, w = re.w, over = v.ph === 'over';
+    const re = v.re, w = re.w, over = v.ph === 'over', blk = w < 0;
     const minS = Math.min(...v.sc), champ = v.sc.indexOf(minS);
     const rows = v.nm.map((nm, i) => ({ i, nm, d: re.d[i], t: v.sc[i], h: dec(re.hv[i]) })).sort((a, b) => a.d - b.d);
-    body = `<h2>${over ? `${esc(v.nm[champ])} wins the game!` : re.one ? `ONE SHOT! ${esc(v.nm[w])} goes out` : `${esc(v.nm[w])} goes out`}</h2>
-      <p class="mute">${over ? `Someone reached ${v.R.limit}. Lowest score takes it.` : re.one ? `Laid everything down in a single turn: −${v.R.one}${v.R.dbl ? ', everyone else pays double.' : '.'}` : `Round ${v.rd} done. Cards left in hand count against you.`}</p>
-      <div class="res">${rows.map(r => `<div class="resrow ${r.i === w ? 'win' : ''}"><div><b>${esc(r.nm)}</b>${r.h.length ? fan(r.h) : ''}</div><div class="d ${r.d < 0 ? 'neg' : 'pos'}">${r.d > 0 ? '+' : ''}${r.d}</div><div class="t">total<br><b style="color:var(--ink);font-size:18px">${r.t}</b></div></div>`).join('')}</div>
-      <div class="row">${isHost ? (over ? `<button class="btn gold" data-a="newgame">New game, same seats</button>` : `<button class="btn gold" data-a="next">Deal next round</button>`) : `<span class="mute">Waiting for the host to ${over ? 'start a new game' : 'deal'}…</span>`}<button class="btn" data-a="closem">${isHost ? 'Look at the table' : 'Close'}</button></div>`;
-    if (over && !fxDone[v.rd]) { fxDone[v.rd] = 1; confetti(); }
-    else if (re.one && !fxDone['o' + v.rd]) { fxDone['o' + v.rd] = 1; confetti(); }
+    const rl = v.rdyl || v.nm.map(() => 0), allIn = v.rdyl && rl.every(Boolean), meI = myIdx(v);
+    const head = over ? `<div class="crownbig">👑</div><h2>${esc(v.nm[champ])} is ملك الطاولة</h2><p class="lead">King of the table · lowest score at ${minS}</p>`
+      : blk ? `<h2>The deck ran dry</h2><p class="lead">No winner this round — nobody scores.</p>`
+      : `<div class="crownbig">${re.one ? '💥' : '🏆'}</div><h2>${re.one ? 'ONE SHOT! ' : ''}${esc(v.nm[w])} wins the round</h2><p class="lead">مبروك · Mabrouk! −${-re.d[w]} points${re.st > 1 ? ` · <b>🔥 ${re.st} in a row</b>` : ''}${re.one && v.R.dbl ? ' · everyone else pays double' : ''}</p>`;
+    body = `${head}
+      <div class="res">${rows.map(r => { const hv = r.h.reduce((s, c) => s + penalty(c), 0); return `<div class="resrow ${r.i === w ? 'win' : ''}"><div><b>${r.i === w ? '🏆 ' : ''}${esc(r.nm)}</b>${r.h.length ? `<span class="mute" style="font-size:12px"> · ${r.h.length} card${r.h.length > 1 ? 's' : ''} left = ${hv}${!blk && r.d > hv ? (v.R.flat && r.d % v.R.flat === 0 && r.d !== hv * 2 ? ' (never opened)' : ' ×2') : ''}</span>${fan(r.h)}` : ''}</div><div class="d ${r.d < 0 ? 'neg' : r.d > 0 ? 'pos' : ''}" data-to="${r.d}">${r.d > 0 ? '+' : ''}${r.d}</div><div class="t">total<br><b style="color:var(--ink);font-size:18px">${r.t}</b><div class="bar"><i style="width:${Math.max(0, Math.min(100, r.t / v.R.limit * 100))}%"></i></div></div></div>`; }).join('')}</div>
+      ${over ? '' : `<div class="readyrow">${v.nm.map((n, i) => `<span class="pill ${rl[i] ? 'ok' : ''}">${rl[i] ? '✓' : '…'} ${esc(n)}</span>`).join('')}</div>`}
+      <div class="row" style="margin-top:12px">${over ? (isHost ? '<button class="btn gold" data-a="newgame">New game, same seats</button>' : '<span class="mute">Waiting for the host to start a new game…</span>') : allIn ? '<span class="lead" style="margin:0">Everyone\'s in — dealing…</span>' : meI >= 0 && !imReady(v) ? `<button class="btn gold" data-a="ready">I'm ready for round ${v.rd + 1} ✓</button>` : '<span class="mute">Waiting for everyone to tap ready…</span>'}${isHost && !over && !allIn ? '<button class="btn" data-a="next">Deal now</button>' : ''}<button class="btn" data-a="closem">Look at the table</button></div>`;
+    if (!fxDone[reKey(v)]) { fxDone[reKey(v)] = 1; if (!blk) confetti(over || re.one ? 220 : 90); countUp = reKey(v); }
   } else if (m === 'scores' && v && v.nm) {
     const lim = v.R.limit;
     body = `<button class="btn x" data-a="closem">Close</button><h2>Scoreboard</h2><p class="mute">Lowest wins. The game ends when anyone hits ${lim}.</p>
@@ -1037,6 +1085,7 @@ function renderModal(v) {
       <label class="mute" for="tn" style="font-size:13px;font-weight:700;display:block;margin-top:12px">Table name</label><div class="row" style="margin-top:4px"><input id="tn" maxlength="24" placeholder="e.g. Sunday Night 14" value="${esc(G.tn || '')}" style="flex:1"></div>
       ${inG ? `<h3 style="font-size:22px;color:var(--gold);margin:16px 0 6px">Players</h3><div class="res" style="margin:0">${G.pl.map((p, i) => `<div class="resrow" style="grid-template-columns:minmax(0,1fr) auto"><div><b>${esc(p.name)}</b> <span class="mute" style="font-size:13px">${p.bot ? (p.away ? 'bot covering' : 'bot') : isLive(p.pid) ? 'connected' : 'away'} · ${G.hands[i]?.length ?? 0} cards · ${G.scores[i]} pts</span></div>${!p.bot && !isLive(p.pid) ? `<button class="btn" data-a="h-bot" data-p="${i}">Bot plays for now</button>` : ''}</div>`).join('')}</div>
       <p class="note">Anyone who lost their seat can tap their name on their own screen to get it back with the same cards.</p>` : ''}
+      ${inG && undoStack.length ? `<div class="card-panel" style="margin-top:14px"><b>Undo will reverse:</b> ${esc(lastUndo().label)}${lastUndo().human ? '' : ' (bot)'}<div class="row" style="margin-top:8px"><button class="btn gold" data-a="undo">↶ Undo it</button><span class="mute" style="font-size:13px">Tap again to keep going back, one move at a time.</span></div></div>` : ''}
       <div class="row" style="margin-top:14px">${inG && G.ph === 'play' ? conf('h-redeal', 'Redeal this round') : ''}${inG ? conf('h-newgame', 'New game · back to lobby') : ''}${conf('h-close', 'Close table', 'red')}</div>
       <p class="note">New game keeps everyone's seats and lets you change the house rules before dealing.</p>`;
   } else if (m === 'help') {
@@ -1048,9 +1097,13 @@ function renderModal(v) {
       <h3>Going out & scoring</h3><ul><li>Get rid of every card: going out scores −${R.win}.</li><li>Lay down everything in one turn without having opened before (and without adding to others' groups): −${R.one}${R.dbl ? ', and everyone else pays double' : ''}.</li><li>Everyone else adds their leftover cards: numbers at face value, J Q K = 10, Ace = 11, Joker = 25${R.flat ? `. Never opened? Flat ${R.flat}` : ''}.</li><li>First to ${R.limit} ends the game; lowest total wins.</li></ul>
       <h3>Controls</h3><ul><li>Tap cards to select. "Group" stages them; tap a staged group to undo. "Lay down" puts all staged groups on the table.</li><li>With cards selected, groups on the table that accept them glow; tap one to add.</li></ul></div>`;
   }
-  setH(ov, `<div class="ov" data-a="bg"><div class="modal" role="dialog" aria-modal="true">${body}</div></div>`);
+  const fresh = setH(ov, `<div class="ov" data-a="bg"><div class="modal" role="dialog" aria-modal="true">${body}</div></div>`);
+  if (fresh && countUp && m === 'round') { const key = countUp; countUp = null; const els = [...ov.querySelectorAll('.d[data-to]')], t0 = performance.now();
+    (function tick(t) { const k = Math.min(1, (t - t0) / 900); els.forEach(el => { const to = +el.dataset.to, x = Math.round(to * (1 - (1 - k) ** 3)); el.textContent = (x > 0 ? '+' : '') + x; }); if (k < 1) requestAnimationFrame(tick); })(t0); }
 }
+let countUp = null;
 const fxDone = {};
+const imReady = v => isHost ? hostRdy === v.rd : myRdy === v.rd;
 const reKey = v => v.rd + '/' + (v.sc || []).join(',');
 
 function toast(msg, ok) {
@@ -1060,12 +1113,12 @@ function toast(msg, ok) {
   toastT = setTimeout(() => { t.hidden = true; }, 3200);
 }
 
-function confetti() {
+function confetti(count = 160) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const cv = $('#fx'), ctx = cv.getContext('2d');
   cv.width = innerWidth; cv.height = innerHeight;
   const cols = ['#f2bd4f', '#ffd36e', '#c8102e', '#7fffd0', '#ffffff'];
-  const ps = Array.from({ length: 160 }, () => ({ x: Math.random() * cv.width, y: -20 - Math.random() * cv.height * .5, vx: (Math.random() - .5) * 3, vy: 2 + Math.random() * 4, r: Math.random() * 6, w: 6 + Math.random() * 6, c: cols[Math.floor(Math.random() * cols.length)], s: Math.random() < .3 }));
+  const ps = Array.from({ length: count }, () => ({ x: Math.random() * cv.width, y: -20 - Math.random() * cv.height * .5, vx: (Math.random() - .5) * 3, vy: 2 + Math.random() * 4, r: Math.random() * 6, w: 6 + Math.random() * 6, c: cols[Math.floor(Math.random() * cols.length)], s: Math.random() < .3 }));
   let f = 0;
   (function tick() {
     ctx.clearRect(0, 0, cv.width, cv.height);
@@ -1086,6 +1139,12 @@ document.addEventListener('click', e => {
   switch (a) {
     case 'help': modal = 'help'; render(); break;
     case 'hostm': modal = 'host'; render(); break;
+    case 'undo': if (isHost && G) doUndo(); break;
+    case 'ready': {
+      if (mode === 'solo') { send({ t: 'next' }); break; }
+      if (isHost) { hostRdy = v.rd; checkReady(); publish(); }
+      else { myRdy = v.rd; room?.presence({ rdy: v.rd }); render(); }
+      break; }
     case 'react': { const pid = t.dataset.pid; rxUnread.delete(pid); reactTo = { pid, nm: t.dataset.nm || '' }; modal = 'react'; render(); break; }
     case 'rx': { const to = t.dataset.to, e = +t.dataset.e; modal = null; render(); sendReact(to, e); break; }
     case 'h-redeal': case 'h-newgame': case 'h-close': {
@@ -1164,7 +1223,7 @@ function seatEveryone() {
   const want = [{ pid: ME.pid, name: ME.name || 'Host' }, ...[...known.values()].filter(k => k.live).map(k => ({ pid: k.pid, name: k.nm }))];
   for (const w of want) if (!G.seats.some(s => s && s.pid === w.pid)) { const e = G.seats.findIndex(s => !s); if (e >= 0) G.seats[e] = { pid: w.pid, name: w.name, bot: false }; }
 }
-function fillBots() { for (let i = 0; i < 4; i++) if (!G.seats[i]) G.seats[i] = { pid: 'b' + rid(8), name: botName(), bot: true }; }
+function fillBots() { if (mode === 'online') seatEveryone(); for (let i = 0; i < 4; i++) if (!G.seats[i]) G.seats[i] = { pid: 'b' + rid(8), name: botName(), bot: true }; }
 function botName() { const used = new Set((G?.seats || []).filter(Boolean).map(s => s.name)); return BOTS.find(b => !used.has(b)) || 'Bot'; }
 
 // ---------- reactions ----------
