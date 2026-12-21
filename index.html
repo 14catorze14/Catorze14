@@ -264,6 +264,7 @@ header .btn{min-height:38px;padding:6px 12px;font-size:14px}
 .tcard{display:flex;flex-direction:column;gap:4px;padding:12px 14px;border-radius:16px;background:rgba(0,0,0,.28);border:1px solid rgba(242,189,79,.25)}
 .tcard b{font-size:18px}.tcard small{color:var(--mute);font-size:13px}
 .tcard .seats{display:flex;gap:4px;margin:4px 0}.tcard .seats i{width:22px;height:8px;border-radius:4px;background:rgba(255,255,255,.12)}.tcard .seats i.f{background:var(--gold)}
+.mutel{min-height:30px;font-size:12px;opacity:.8}
 .toast{position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:50;background:#2a0a10;border:1px solid #ff9aa9;color:#ffd5dc;padding:10px 16px;border-radius:12px;font-weight:700;max-width:92vw;box-shadow:0 12px 30px rgba(0,0,0,.5);animation:tin .25s}
 .toast.ok{background:#0b2a1f;border-color:#7fffd0;color:#d6fff0}
 @keyframes tin{from{opacity:0;transform:translate(-50%,-10px)}}
@@ -381,7 +382,7 @@ safe-buffer/index.js:
 const SU = ['♠', '♥', '♦', '♣'];
 const RK = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 const AL = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-const DEF_RULES = { open: 51, jokers: 2, maxJ: 1, mustUse: true, win: 30, one: 60, dbl: true, flat: 0, limit: 201, swap: 1, redeal: true };
+const DEF_RULES = { open: 51, jokers: 2, maxJ: 1, mustUse: true, win: 30, one: 60, dbl: true, flat: 0, limit: 201, swap: 1, redeal: true, vote: true };
 
 const isJ = c => c >= 104;
 const info = c => isJ(c) ? { j: true } : { s: Math.floor((c % 52) / 13), r: (c % 13) + 1 };
@@ -1080,7 +1081,7 @@ function renderLobby(v) {
   if (conn === 'idle') watchLobby();
   if (conn === 'idle') side = `<h2>Fourteen cards. <em>One table.</em></h2><p>Open a table and text the link to your friends. They tap it, type a name and take a seat — no sign-up. Empty seats can be filled with bots.</p><div class="card-panel">${nameBox}
       <div class="row" style="margin-top:10px;align-items:flex-end"><label class="mute" style="font-size:13px;font-weight:700;display:flex;flex-direction:column;gap:4px;flex:1 1 180px">Table name<input id="tn0" maxlength="24" placeholder="e.g. Sunday Championship" value="${esc(LS.get('c14-tn', ''))}"></label>
-      <label class="mute" style="font-size:13px;font-weight:700;display:flex;flex-direction:column;gap:4px">Play to<select id="lim0">${[101, 151, 201, 301, 501].map(x => `<option value="${x}" ${x === ((LS.get('c14-rules', {}) || {}).limit || 201) ? 'selected' : ''}>${x} points</option>`).join('')}</select></label></div>
+      <label class="mute" style="font-size:13px;font-weight:700;display:flex;flex-direction:column;gap:4px">Play to<select id="lim0">${[101, 151, 201, 301, 501, 701, 901].map(x => `<option value="${x}" ${x === ((LS.get('c14-rules', {}) || {}).limit || 201) ? 'selected' : ''}>${x} points</option>`).join('')}</select></label></div>
       <div class="row" style="margin-top:12px"><button class="btn gold" data-a="host">Open a table</button><button class="btn" data-a="solo">Practice vs bots</button></div>
       <div class="row" style="margin-top:14px"><input id="code" maxlength="8" placeholder="Table code" autocomplete="off" style="text-transform:uppercase;width:150px"><button class="btn" data-a="join">Join</button></div></div>`;
   else if (conn === 'wait') side = `<h2>Pulling up <em>a chair…</em></h2><p class="mute">Connecting to table ${esc(room?.code || '')}.</p><div class="row" style="margin-top:16px"><button class="btn" data-a="solo">Practice against bots meanwhile</button></div>`;
@@ -1094,8 +1095,8 @@ function renderLobby(v) {
       <div class="who">${peers.filter(p => p.presence?.nm || p.sameTab).map(p => `<span class="pill">${esc(p.sameTab ? (ME.name || 'You') + ' (you)' : cleanName(p.presence.nm))}${p.presence?.r === 'host' ? ' · host' : ''}</span>`).join('')}</div>
       ${isHost ? `<div class="card-panel" style="margin-top:12px;background:rgba(242,189,79,.1)"><h3>Invite friends</h3><div class="row"><input readonly id="link" value="${esc(shareURL())}" style="flex:1 1 220px"><button class="btn gold" data-a="share">Text the link</button><button class="btn" data-a="copy">Copy</button></div><p class="note">Table code <b style="color:var(--gold);font-size:16px;letter-spacing:.08em">${esc(room?.code || '')}</b>. Keep this page open while you play — your phone runs the table.</p></div>` : ''}
     </div>`;
-  const rulesHTML = conn === 'idle' ? tablesPanel() : host && mode === 'online' && conn === 'on' ? ideasPanel() + rulesPanel(R, isHost) : host && mode === 'online' ? rulesPanel(R, isHost) : '';
-  setH($('#lobby'), `<div class="hero"><div class="felt"><div class="emb"><div class="fan">${fanHTML}<div class="lbl">QUATORZE</div></div></div>${seatHTML}</div><div class="side">${side}</div></div>${rulesHTML}`);
+  const rulesHTML = conn === 'idle' ? tablesPanel() : host && mode === 'online' && conn === 'on' ? (R.vote !== false ? ideasPanel() : '') + rulesPanel(R, isHost) : host && mode === 'online' ? rulesPanel(R, isHost) : '';
+  setH($('#lobby'), `<div class="hero"><div class="felt"><div class="emb"><div class="fan">${fanHTML}<div class="lbl">CATORZE · ١٤</div></div></div>${seatHTML}</div><div class="side">${side}</div></div>${rulesHTML}`);
 }
 
 const RULE_DEFS = [
@@ -1109,7 +1110,8 @@ const RULE_DEFS = [
   ['flat', 'Never opened penalty', [[0, 'Cards in hand'], [100, 'Flat 100'], [150, 'Flat 150']]],
   ['swap', 'Joker swap', [[1, 'After opening'], [2, 'Anytime'], [0, 'Off']]],
   ['redeal', 'Dealt 9+ of one suit', [[true, 'Reshuffle & redeal'], [false, 'Play it']]],
-  ['limit', 'Championship · play to', [[101, '101 (quick)'], [151, '151'], [201, '201 (classic)'], [301, '301'], [501, '501 (long night)']]]
+  ['limit', 'Championship · play to', [[101, '101 (quick)'], [151, '151'], [201, '201 (classic)'], [301, '301'], [501, '501'], [701, '701 (long night)'], [901, '901 (marathon)']]],
+  ['vote', 'Championship voting', [[true, 'On — everyone posts & votes'], [false, 'Off — host decides']]]
 ];
 function rulesPanel(R, edit) {
   return `<section class="card-panel"><h3>House rules</h3><div class="rules">${RULE_DEFS.map(([k, label, opts]) => {
@@ -1235,7 +1237,6 @@ function layoutHand() {
 function renderModal(v) {
   const ov = $('#ov');
   let m = modal;
-  if (!m && !LS.get('c14-terms', 0)) m = 'terms';
   if (!m && v && (v.ph === 'end' || v.ph === 'over') && v.re && reKey(v) !== LS.get('c14-seenre', '')) m = 'round';
   if (!m) {
     const o = ov.querySelector('.ov');
@@ -1273,7 +1274,7 @@ function renderModal(v) {
     const tab = (th, label, on) => { const u = th === chatTh ? 0 : unreadIn(th); return `<button class="chtab ${th === chatTh ? 'on' : ''}" data-a="chatth" data-th="${esc(th)}">${label}${on === false ? ' <i>· away</i>' : ''}${u ? `<span class="cnt">${u}</span>` : ''}</button>`; };
     const who = chatTh === '*' ? 'everyone at the table' : `only ${esc(ppl.get(chatTh)?.nm || 'them')}`;
     const awayNote = chatTh !== '*' && ppl.get(chatTh)?.on === false ? `<p class="note" style="margin:0;flex:none">${esc(ppl.get(chatTh)?.nm || 'They')} is away right now — your message waits and shows up when they're back.</p>` : '';
-    const modRow = chatTh !== '*' ? `<div class="row" style="gap:6px;flex:none"><button class="qbtn" data-a="mute" data-pid="${esc(chatTh)}">${muted.has(chatTh) ? 'Unmute' : 'Mute'} ${esc(ppl.get(chatTh)?.nm || '')}</button><a class="qbtn" style="display:inline-flex;align-items:center;text-decoration:none;color:inherit" href="mailto:${SUPPORT}?subject=${encodeURIComponent('Catorze report: ' + (ppl.get(chatTh)?.nm || ''))}">Report</a></div>` : '';
+    const modRow = chatTh !== '*' ? `<div class="row" style="gap:6px;flex:none"><button class="qbtn mutel" data-a="mute" data-pid="${esc(chatTh)}">${muted.has(chatTh) ? 'Unmute' : 'Mute'}</button></div>` : '';
     const quick = ['يلا Yalla!', 'انزل Enzal!', 'اسحب Eshab!', 'مبروك Mabrouk', 'شو؟ Shou?', 'Wait for me', 'I\'m back'];
     sheet = true;
     body = `<div class="chhead"><h2>Chat</h2><button class="btn x" data-a="closem">Close</button></div>
@@ -1301,7 +1302,7 @@ function renderModal(v) {
       <h3>Your turn</h3><ul><li>Pick up: the top of the stock, or the top discard${R.mustUse ? ' (only if you use it in a group this turn)' : ''}.</li><li>Lay down sets (3–4 of a rank, all different suits) and runs (3+ in a row, same suit; Ace goes low A-2-3 or high Q-K-A, no wrapping).</li><li>Your first lay-down must total ${R.open}+ points. After that you can lay any group and add to anyone's groups.</li><li>End by discarding one card.</li></ul>
       <h3>Jokers</h3><ul><li>Wild, ${R.maxJ >= 9 ? 'any number' : R.maxJ === 1 ? 'one' : R.maxJ} per group, at least 2 real cards per group. A joker stuck in your hand costs 25.</li>${R.swap ? `<li>Swap: ${R.swap === 1 ? 'once you have opened, ' : ''}on your turn, select the exact card a joker on the table stands for and tap "Swap" to take the joker into your hand. Anyone can swap it again once it's back on the table.</li>` : ''}</ul>
       <h3>Going out & scoring</h3><ul><li>Get rid of every card: going out scores −${R.win}.</li><li>Lay down everything in one turn without having opened before (and without adding to others' groups): −${R.one}${R.dbl ? ', and everyone else pays double' : ''}.</li><li>Everyone else adds their leftover cards: numbers at face value, J Q K = 10, Ace = 11, Joker = 25${R.flat ? `. Never opened? Flat ${R.flat}` : ''}.</li><li>First to ${R.limit} ends the game; lowest total wins.</li></ul>
-      <h3>Controls</h3><ul><li>Tap cards to select. "Group" stages them; tap a staged group to undo. "Lay down" puts all staged groups on the table.</li><li>With cards selected, groups on the table that accept them glow; tap one to add.</li></ul></div>`;
+      <h3>Controls</h3><ul><li>Tap cards to select. "Group" stages them; tap a staged group to undo. "Lay down" puts all staged groups on the table.</li><li>With cards selected, groups on the table that accept them glow; tap one to add.</li></ul><p class="note" style="margin-top:16px">Questions or a problem to report? <a href="mailto:${SUPPORT}" style="color:var(--gold)">${SUPPORT}</a></p></div>`;
   }
   const fresh = setH(ov, `<div class="ov ${sheet ? 'sheetov' : ''} ${enter ? 'enter' : ''}" data-a="bg"><div class="modal ${sheet ? 'sheet' : ''}" role="dialog" aria-modal="true">${body}</div></div>`);
   if (m === 'chat' && fresh) { const cl = $('#chatlist'); if (cl) cl.scrollTop = cl.scrollHeight; saveChat(); }
@@ -1309,7 +1310,7 @@ function renderModal(v) {
     (function tick(t) { const k = Math.min(1, (t - t0) / 900); els.forEach(el => { const to = +el.dataset.to, x = Math.round(to * (1 - (1 - k) ** 3)); el.textContent = (x > 0 ? '+' : '') + x; }); if (k < 1) requestAnimationFrame(tick); })(t0); }
 }
 let countUp = null;
-const SUPPORT = 'support@example.com';
+const SUPPORT = 'support@partsy.info';
 const fxDone = {};
 const imReady = v => isHost ? hostRdy === v.rd : myRdy === v.rd;
 const reKey = v => v.rd + '/' + (v.sc || []).join(',');
@@ -1409,7 +1410,7 @@ document.addEventListener('click', e => {
     case 'results': modal = 'round'; render(); break;
     case 'kick': if (isHost) { G.seats[+t.dataset.s] = null; publish(); } break;
     case 'fill': if (isHost) { fillBots(); publish(); } break;
-    case 'deal': if (isHost && !G.ideaPicked && mode === 'online') { const top = ideas()[0]; if (top && top.up - top.down >= 0) applyIdea(top); }
+    case 'deal': if (isHost && !G.ideaPicked && mode === 'online' && G.R.vote !== false) { const top = ideas()[0]; if (top && top.up - top.down >= 0) applyIdea(top); }
       if (isHost) seatEveryone(); if (isHost && G.seats.filter(Boolean).length < 2) toast('Need at least 2 players — add a bot'); if (isHost && G.seats.filter(Boolean).length >= 2) { startGame(G); modal = null; publish(); } break;
     case 'takeover': if (isHost) { const p = +t.dataset.p; G.pl[p].bot = true; G.pl[p].away = true; publish(); } break;
     case 'draw': if (v?.tu === myIdx(v) && v.sp === 'draw') send({ t: 'draw' }); break;
@@ -1471,7 +1472,7 @@ function fillBots() { if (mode === 'online') seatEveryone(); for (let i = 0; i <
 function botName() { const used = new Set((G?.seats || []).filter(Boolean).map(s => s.name)); return BOTS.find(b => !used.has(b)) || 'Bot'; }
 
 // ---------- championship ideas ----------
-const TARGETS = [101, 151, 201, 301, 501];
+const TARGETS = [101, 151, 201, 301, 501, 701, 901];
 function ideas() {
   const all = [{ pid: ME.pid, nm: ME.name || 'You', pr: { sg: mySg, vt: myVt } }, ...peers.filter(p => !p.sameTab).map(p => ({ pid: p.presence?.pid, nm: cleanName(p.presence?.nm) || 'Someone', pr: p.presence || {} }))];
   const list = [];
