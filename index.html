@@ -339,6 +339,21 @@ input:focus,select:focus{border-color:rgba(242,189,79,.7);box-shadow:0 0 0 3px r
 .chatlist{background:rgba(0,0,0,.16);border:1px solid rgba(255,255,255,.06)}
 .msg span{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.08)}
 .msg.mine span{background:rgba(127,255,208,.14);border-color:rgba(127,255,208,.2)}
+/* game screen: floor scrolls on its own, hand stays put */
+body.ingame{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+body.ingame header.top{flex:none}
+body.ingame #game{flex:1 1 auto;min-height:0;width:100%;flex-direction:column;padding-top:0}
+#floor{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;overflow-anchor:none;padding:8px 2px 26px;margin:0 -2px}
+#drawer{flex:none;position:relative;z-index:10}
+#drawer .me{position:relative;margin-top:0}
+.coach{min-height:2.6em}
+.pend{flex-wrap:nowrap;overflow-x:auto}.pg{flex:none}
+.acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.acts .btn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acts .btn:last-child:nth-child(odd){grid-column:1/-1}
+.mw{position:relative}
+.swapb{position:absolute;left:0;bottom:-18px;z-index:3;white-space:nowrap;background:#0f4a38}
+@media (max-height:480px){body.ingame{height:auto;overflow:visible;display:block}#floor{overflow:visible}}
 /* status chip */
 .pill.status{gap:7px;font-weight:700;letter-spacing:.01em}
 .pill.status[data-a]{cursor:pointer}
@@ -1093,7 +1108,8 @@ function render() {
   const inGame = v && v.ph && v.ph !== 'lobby';
   const scr = inGame ? 'game' : 'lobby';
   $('#lobby').style.display = inGame ? 'none' : 'block';
-  $('#game').style.display = inGame ? 'block' : 'none';
+  $('#game').style.display = inGame ? 'flex' : 'none';
+  if (scr !== lastScreen) scrollTo(0, 0);
   if (scr !== lastScreen) { const el = $('#' + scr); el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter'); setTimeout(() => el.classList.remove('enter'), 450); lastScreen = scr; }
   if (inGame) renderGame(v); else renderLobby(v);
   renderModal(v);
@@ -1233,7 +1249,7 @@ function renderGame(v) {
     const steps = myTurn ? `<div class="steps">${stp(v.sp === 'draw', '1 Draw', 'اسحب')}${stp(v.sp === 'play', '2 Go down', 'انزل')}${stp(v.sp === 'play', '3 Throw', 'ارمي')}</div>` : '';
     meHTML = `<section class="me ${myTurn ? 'turn' : ''}">
       <div class="mehead">${(v.hi || []).length && v.sc[me] === Math.min(...v.sc) ? '<span class="crown">👑</span>' : ''}<b>${esc(v.nm[me])}</b><span class="badge">${v.sc[me]} pts</span>${opened ? '<span class="badge g">opened</span>' : '<span class="badge">not opened</span>'}${v.dl === me ? '<span class="badge">dealer</span>' : ''}
-        <div class="sp">${mode === 'online' ? '<button class="btn" data-a="react" data-pid="*" data-nm="everyone">React</button>' : ''}<button class="btn" data-a="sort" data-h="suit">Suit</button><button class="btn" data-a="sort" data-h="rank">Rank</button>${sel.size ? '<button class="btn" data-a="clear">Clear</button>' : ''}</div></div>
+        <div class="sp">${mode === 'online' ? '<button class="btn" data-a="react" data-pid="*" data-nm="everyone">React</button>' : ''}<button class="btn" data-a="sort" data-h="suit">Suit</button><button class="btn" data-a="sort" data-h="rank">Rank</button><button class="btn" data-a="clear" ${sel.size ? '' : 'style="visibility:hidden" tabindex="-1"'}>Clear</button></div></div>
       ${steps}<div class="coach">${hint}</div>
       ${pending.length ? `<div class="pend">${pend}</div>` : ''}
       <div class="hand" id="hand" data-n="${showCards.length}"></div>
@@ -1245,8 +1261,14 @@ function renderGame(v) {
     meHTML = `<section class="me"><div class="coach"><b>You're watching.</b> ${cl.length ? 'If you were playing, tap your name to get your seat and cards back. You can also take over a bot.' : 'Every seat is in use. The host can seat you next game.'}</div>
       <div class="acts">${cl.map(x => `<button class="btn gold" data-a="claim" data-p="${x.i}">${v.bt[x.i] ? `Take over ${esc(x.nm)}'s seat` : `I'm ${esc(x.nm)} — get my seat back`}</button>`).join('')}</div></section>`;
   }
-  setH($('#game'), `<section class="opps" style="--n:${others.length}">${opps}</section>${betVoteCard(v)}${center}${tableHTML}${meHTML}`);
+  if (!$('#floor')) $('#game').innerHTML = '<div id="floor"></div><div id="drawer"></div>';
+  // floor and hand redraw separately, so touching a card never moves the floor
+  const fl = $('#floor'), y = fl.scrollTop, py = scrollY;
+  setH(fl, `<section class="opps" style="--n:${others.length}">${opps}</section>${betVoteCard(v)}${center}${tableHTML}`);
+  setH($('#drawer'), meHTML);
   if (me >= 0) layoutHand();
+  if (fl.scrollTop !== y) fl.scrollTop = y;
+  if (scrollY !== py) scrollTo(0, py);
 }
 
 function layoutHand() {
