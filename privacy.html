@@ -9,7 +9,10 @@
 <h2>What the app sends so you can play</h2>
 <ul>
 <li>Your nickname, table name, game moves, chat messages, reactions, championship ideas, bets and votes are sent through a third-party real-time relay service so the other players at your table can see them.</li>
-<li>Your cards are encrypted on your device so other players cannot read them.</li>
+<li>Private messages and private reactions are encrypted on your device so that only the player you send them to can read them. The relay can still see which players are exchanging them and when.</li>
+<li>Each hand is encrypted before it is sent to its player. The host's device deals the cards, so it holds every hand at the table.</li>
+<li>Everything else, including nicknames, moves, messages to everyone, ideas, bets and votes, is not encrypted against the relay service, and could be read by anyone who has the table code. Please do not post sensitive information there.</li>
+<li>The app loads its fonts from Google Fonts, and the website is hosted on GitHub Pages. Like any web service, they and the relay receive your device's IP address when it connects.</li>
 <li>If a host lists a table publicly, its name, the host's nickname and the seat count appear in the in-app lobby.</li>
 </ul>
 

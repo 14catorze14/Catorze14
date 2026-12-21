@@ -743,10 +743,38 @@ let KP = null, PK = '';
 const keyCache = new Map();
 async function initKeys() {
   try {
-    KP = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']);
+    KP = await keyStore('get').catch(() => null);
+    if (!KP?.privateKey || !KP?.publicKey) {
+      KP = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveKey']);
+      await keyStore('put', KP).catch(() => {}); // not saved: this visit gets its own identity
+    }
     PK = b64(new Uint8Array(await crypto.subtle.exportKey('raw', KP.publicKey)));
+    ME.pid = await pidOf(PK); LS.set('c14-pid', ME.pid);
   } catch (e) { KP = null; PK = ''; }
 }
+function keyStore(op, val) {
+  return new Promise((res, rej) => {
+    setTimeout(() => rej(new Error('timeout')), 2000);
+    const o = indexedDB.open('c14-keys', 1);
+    o.onupgradeneeded = () => o.result.createObjectStore('k');
+    o.onerror = () => rej(o.error);
+    o.onsuccess = () => {
+      try {
+        const tx = o.result.transaction('k', op === 'put' ? 'readwrite' : 'readonly'), st = tx.objectStore('k');
+        const q = op === 'put' ? st.put(val, 'me') : st.get('me');
+        tx.oncomplete = () => { res(q.result); o.result.close(); }; tx.onerror = tx.onabort = () => rej(tx.error);
+      } catch (e) { rej(e); }
+    };
+  });
+}
+const pidCache = new Map();
+// A player id is a fingerprint of that player's public key, so nobody can swap in their own key for someone else's id.
+function pidOf(pk) {
+  if (!pidCache.has(pk)) pidCache.set(pk, crypto.subtle.digest('SHA-256', ub64(pk)).then(d => 'p' + [...new Uint8Array(d)].slice(0, 14).map(x => AL[x % 62]).join('')));
+  return pidCache.get(pk);
+}
+async function sealTo(pid, pk, text) { if (!KP || !pk || await pidOf(pk) !== pid) throw new Error('no key'); return seal(pk, text); }
+async function openFrom(pid, pk, s) { if (!KP || !pk || await pidOf(pk) !== pid) throw new Error('no key'); return unseal(pk, s); }
 function sharedKey(pk) {
   if (!keyCache.has(pk)) keyCache.set(pk, (async () => {
     const k = await crypto.subtle.importKey('raw', ub64(pk), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
@@ -854,8 +882,7 @@ async function publish() {
           if (G.ph !== 'lobby' && KP) for (let i = 0; i < G.pl.length; i++) {
             const p = G.pl[i]; if (p.pid === ME.pid || p.bot && !findKnown(p.pid)) continue;
             const k = findKnown(p.pid); if (!k) continue;
-            if (!k.pk) { h[p.pid] = 'plain.' + G.round + ':' + enc(G.hands[i]); continue; }
-            try { h[p.pid] = await seal(k.pk, G.round + ':' + enc(G.hands[i])); } catch (e) {}
+            try { h[p.pid] = await sealTo(p.pid, k.pk, G.round + ':' + enc(G.hands[i])); } catch (e) {}
           }
           await room.presence({ r: 'host', hs: hostSince, pk: PK, g, h }).catch(() => {});
         } while (pubAgain);
@@ -1505,6 +1532,36 @@ function ideasPanel() {
   </section>`;
 }
 
+// ---------- private outbox ----------
+const sealedMemo = new Map(); let wireKey = '', wireBusy = false, wireAgain = false;
+const peerPk = pid => peers.find(p => !p.sameTab && p.presence?.pid === pid && typeof p.presence.pk === 'string' && p.presence.pk)?.presence.pk || '';
+async function sealList(list, tag) {
+  const out = [];
+  for (const [n, to, x] of list) {
+    if (to === '*') { out.push([n, to, x]); continue; }
+    const pk = peerPk(to), id = tag + n + pk; if (!pk) continue; // waits here until they are back
+    if (!sealedMemo.has(id)) { try { sealedMemo.set(id, await sealTo(to, pk, [tag, n, ME.pid, to, x].join('|'))); } catch (e) { continue; } }
+    out.push([n, to, sealedMemo.get(id)]);
+  }
+  return out;
+}
+async function sendOutbox() {
+  if (!room || (!chOut.length && !rxOut.length)) return;
+  if (wireBusy) { wireAgain = true; return; }
+  wireBusy = true;
+  try { do {
+    wireAgain = false;
+    const w = { ch: await sealList(chOut, 'c'), rx: await sealList(rxOut, 'r') }, k = JSON.stringify(w);
+    if (k !== wireKey && room) { wireKey = k; await room.presence(w); }
+  } while (wireAgain); } catch (e) { wireKey = ''; } finally { wireBusy = false; }
+}
+async function openPrivate(pr, r, tag) {
+  const t = await openFrom(pr.pid, pr.pk, r[2]), head = [tag, r[0], pr.pid, ME.pid].join('|') + '|';
+  if (!t.startsWith(head)) throw new Error('mismatch');
+  return t.slice(head.length);
+}
+const opening = new Set();
+
 // ---------- chat ----------
 const BAD = /\b(fuck\w*|shit\w*|bitch\w*|cunt\w*|nigg\w*|fag\w*|retard\w*|whore\w*|slut\w*|dick\w*|pussy)\b/gi;
 const maskBad = t => t.replace(BAD, w => w[0] + '*'.repeat(w.length - 1));
@@ -1522,7 +1579,7 @@ function sendChat(to, text) {
   if (chSent.length >= 5) { toast('Slow down a little'); return false; }
   chSent.push(now);
   const n = Math.max(now, (chOut[chOut.length - 1]?.[0] || 0) + 1);
-  chOut.push([n, to, text]); chOut = chOut.slice(-6); room.presence({ ch: chOut });
+  chOut.push([n, to, text]); chOut = chOut.slice(-6); sendOutbox();
   addMsg({ k: ME.pid + ':' + n, n, from: ME.pid, fn: ME.name || 'You', to, text });
   chatRead[to] = n; saveChat(); return true;
 }
@@ -1536,11 +1593,16 @@ function handleChat() {
       if (!Array.isArray(r) || typeof r[0] !== 'number' || typeof r[1] !== 'string' || typeof r[2] !== 'string') continue;
       if (r[1] !== '*' && r[1] !== ME.pid) continue;
       if (muted.has(pid)) continue;
-      const m = { k: pid + ':' + r[0], n: r[0], from: pid, fn: cleanName(pr.nm) || 'Someone', to: r[1], text: maskBad(cleanMsg(r[2])) };
-      if (m.text && addMsg(m)) last = m;
+      const m = { k: pid + ':' + r[0], n: r[0], from: pid, fn: cleanName(pr.nm) || 'Someone', to: r[1], text: '' };
+      if (r[1] === '*') { m.text = maskBad(cleanMsg(r[2])); if (m.text && addMsg(m)) last = m; continue; }
+      const id = m.k + r[2]; if (chatKeys.has(m.k) || opening.has(id)) continue;
+      opening.add(id);
+      openPrivate(pr, r, 'c').then(t => { m.text = maskBad(cleanMsg(t)); if (m.text && addMsg(m)) { gotChat(m); render(); } }).catch(() => {});
     }
   }
-  if (!last) return;
+  if (last) gotChat(last);
+}
+function gotChat(last) {
   if (modal === 'chat' && thOf(last) === chatTh) chatRead[chatTh] = last.n;
   saveChat();
   if (!(modal === 'chat' && thOf(last) === chatTh)) popChat(last);
@@ -1572,7 +1634,7 @@ function sendReact(to, e) {
   rxSent.push(now);
   const n = Math.max(now, (rxOut[rxOut.length - 1]?.[0] || 0) + 1);
   rxOut.push([n, to, e]); rxOut = rxOut.slice(-4);
-  room?.presence({ rx: rxOut });
+  sendOutbox();
   flyReact(ME.pid, e, to === '*' ? 'You → everyone' : 'Sent', true);
 }
 function handleReactions() {
@@ -1583,14 +1645,19 @@ function handleReactions() {
     if (!rxSeen.has(p.peer) || muted.has(pr.pid)) { rxSeen.set(p.peer, top); continue; }
     const last = rxSeen.get(p.peer);
     for (const [n, to, e] of rx.sort((a, b) => a[0] - b[0])) {
-      if (n <= last || !EMO[e] || (to !== ME.pid && to !== '*')) continue;
-      const pid = typeof pr.pid === 'string' ? pr.pid : '', nm = cleanName(pr.nm) || 'Someone';
-      const u = rxUnread.get(pid) || { e, c: 0 }; u.e = e; u.c++; rxUnread.set(pid, u);
-      flyReact(pid, e, `${nm} → ${to === '*' ? 'everyone' : 'you'}`);
-      try { navigator.vibrate?.(60); } catch (err) {}
+      if (n <= last || (to !== ME.pid && to !== '*')) continue;
+      if (to === '*') gotReact(pr, e, true);
+      else openPrivate(pr, [n, to, e], 'r').then(x => gotReact(pr, +x, false)).catch(() => {});
     }
     rxSeen.set(p.peer, Math.max(last, top));
   }
+}
+function gotReact(pr, e, all) {
+  if (!EMO[e]) return;
+  const pid = typeof pr.pid === 'string' ? pr.pid : '', nm = cleanName(pr.nm) || 'Someone';
+  const u = rxUnread.get(pid) || { e, c: 0 }; u.e = e; u.c++; rxUnread.set(pid, u);
+  flyReact(pid, e, `${nm} → ${all ? 'everyone' : 'you'}`);
+  try { navigator.vibrate?.(60); } catch (err) {}
 }
 function flyReact(pid, e, label, mine) {
   const plate = [...document.querySelectorAll('[data-rxp]')].find(el => el.dataset.rxp === pid);
@@ -1616,6 +1683,7 @@ function startSolo() {
 function becomeHost(saved) {
   if (!ME.name && !saved) { toast('Type your name first'); $('#nm')?.focus(); return; }
   if (!room) { const code = newCode(); history.replaceState(null, '', '#' + code); connect(code); }
+  if (!KP) { toast('This browser is too old to deal cards privately. Update it, or practice vs bots.'); return; }
   mode = 'online'; isHost = true;
   if (saved) { G = saved.G; hostSince = saved.hs; }
   else { G = newTable(LS.get('c14-rules', null)); G.tn = LS.get('c14-tn', '') || ''; hostSince = Date.now(); G.seats[0] = { pid: ME.pid, name: ME.name, bot: false }; }
@@ -1626,7 +1694,7 @@ function becomeHost(saved) {
 
 // ---------- room wiring ----------
 async function onRoomPeers() {
-  handleReactions(); handleChat();
+  handleReactions(); handleChat(); sendOutbox();
   if (mode === 'solo') { render(); return; }
   // elect host: earliest hs
   const hosts = peers.filter(p => p.presence?.r === 'host' && typeof p.presence.hs === 'number').sort((a, b) => a.presence.hs - b.presence.hs || (a.peer < b.peer ? -1 : 1));
@@ -1655,8 +1723,7 @@ async function onRoomPeers() {
     const mine = hostPeer.presence.h?.[ME.pid];
     if (view.ph !== 'lobby' && typeof mine === 'string' && mine !== lastHandKey) {
       lastHandKey = mine;
-      if (mine.startsWith('plain.')) { const [rd, cs] = mine.slice(6).split(':'); setHand(dec(cs), +rd); }
-      else if (KP) try { const txt = await unseal(hostPeer.presence.pk, mine); const [rd, cs] = txt.split(':'); setHand(dec(cs), +rd); } catch (e) {}
+      if (KP) try { const txt = await unseal(hostPeer.presence.pk, mine); const [rd, cs] = txt.split(':'); setHand(dec(cs), +rd); } catch (e) {}
     }
     if (view.ph === 'lobby' && handRound !== -1) { hand = []; order = []; handRound = -1; }
   }
