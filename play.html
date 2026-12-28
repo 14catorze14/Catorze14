@@ -414,6 +414,22 @@ body.ingame #game{flex:1 1 auto;min-height:0;width:100%;flex-direction:column;pa
 .flags{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;margin-top:10px;max-height:300px;overflow-y:auto;overscroll-behavior:contain}
 .flb{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 4px;border-radius:14px;border:1px solid rgba(255,255,255,.1);background:rgba(0,0,0,.18)}.flb .flag{font-size:30px;line-height:1.1}.flb small{font-size:11px;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.flb.on{border-color:var(--gold);background:rgba(242,189,79,.2)}
 @media(max-width:700px){.modes{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.mode{min-height:196px;padding:12px;border-radius:18px}.mode svg{width:92px;height:92px}.mode b{font-size:25px}.parts{grid-template-columns:minmax(0,1fr)}.opp .avf{--s:28px}.seat .avf{--s:32px}}
+/* shuffle & cut */
+.cer{display:block!important;text-align:center;padding:18px 14px 22px}
+.cwho{display:flex;align-items:center;justify-content:center;gap:16px;text-align:start}.cwho h2{font-size:clamp(25px,6vw,40px)}.cwho em{font-style:normal;color:var(--gold)}.cwho span:last-child{color:var(--mute);font-size:.72em}.cwho .avf span{font-size:inherit}
+.cart{position:relative;height:190px;margin-top:20px}
+.cdeck{position:absolute;inset:0;margin:auto;width:220px;height:150px;background:none;border:0;padding:0}
+.cdeck .card{--w:84px;position:absolute;left:68px;top:14px;transform:translate(calc(var(--i)*.7px),calc(var(--i)*-1.1px))}
+.riff .card{animation:riff .62s cubic-bezier(.4,0,.2,1) both;animation-delay:calc(var(--i)*13ms)}
+@keyframes riff{35%{transform:translate(calc(var(--d)*64px),calc(var(--i)*-1.1px)) rotate(calc(var(--d)*13deg))}60%{transform:translate(calc(var(--d)*46px),calc(var(--i)*-3px - 12px)) rotate(calc(var(--d)*7deg))}}
+.spread{position:absolute;left:4px;right:4px;top:30px;height:130px;max-width:760px;margin:auto}
+.spread .card{--w:62px;position:absolute;top:0;padding:0;transform:var(--t);transition:transform .3s,box-shadow .2s;animation:spr .5s cubic-bezier(.2,.8,.2,1) backwards}
+@keyframes spr{from{left:calc(50% - 31px);transform:none}}
+.mine .card{cursor:pointer;box-shadow:0 0 0 1px var(--gold),0 5px 12px rgba(0,0,0,.4)}.mine .card:hover,.mine .card:active{transform:var(--t) translateY(-20px)}
+.reveal{position:absolute;inset:0;display:grid;place-items:center;z-index:3;pointer-events:none}.reveal .card{--w:112px;animation:flipin .6s cubic-bezier(.2,1.3,.4,1) both;box-shadow:0 0 0 4px var(--gold),0 20px 50px rgba(0,0,0,.6)}
+.jkr .card{box-shadow:0 0 0 5px #fff,0 0 60px rgba(255,211,110,.95)}
+@keyframes flipin{from{opacity:0;transform:rotateY(90deg) translateY(40px) scale(.5)}}
+@media(max-width:600px){.cwho .avf{--s:46px}.cart{margin-top:12px}}
 /* status chip */
 .pill.status{gap:7px;font-weight:700;letter-spacing:.01em}
 .pill.status[data-a]{cursor:pointer}
@@ -465,7 +481,7 @@ safe-buffer/index.js:
 const SU = ['♠', '♥', '♦', '♣'];
 const RK = ['', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 const AL = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-const DEF_RULES = { open: 51, jokers: 2, maxJ: 1, mustUse: true, win: 30, one: 60, dbl: true, flat: 0, limit: 201, swap: 1, redeal: true, vote: true };
+const DEF_RULES = { open: 51, jokers: 2, maxJ: 1, mustUse: true, win: 30, one: 60, dbl: true, flat: 0, limit: 201, swap: 1, redeal: true, vote: true, fresh: 2, cut: true };
 
 const isJ = c => c >= 104;
 const info = c => isJ(c) ? { j: true } : { s: Math.floor((c % 52) / 13), r: (c % 13) + 1 };
@@ -538,23 +554,53 @@ function startGame(G) {
   G.pl = G.seats.filter(Boolean).map(s => ({ ...s }));
   G.scores = G.pl.map(() => 0); G.hist = []; G.round = 0;
   G.dealer = rnd(G.pl.length) ; G.log = [];
-  deal(G);
+  openRound(G);
 }
 
-function deal(G) {
-  const n = G.pl.length, deck = [];
-  for (let i = 0; i < 104; i++) deck.push(i);
-  for (let j = 0; j < G.R.jokers; j++) deck.push(104 + j);
-  shuffle(deck);
+function newDeck(G) {
+  const deck = [];
+  for (let i = 0; i < 104 + G.R.jokers; i++) deck.push(i);
+  return shuffle(deck);
+}
+// ---- shuffle & cut, before the deal ----
+function openRound(G) {
+  if (G.R.cut === false || G.nocut) { deal(G); return; }
+  const n = G.pl.length;
+  G.round++; G.redeals = 0; G.ph = 'cut'; G.re = null; G.rdyl = null; G.hands = G.pl.map(() => []); G.opened = G.pl.map(() => false);
+  G.stock = []; G.discard = []; G.melds = []; G.mu = -1; G.step = 'draw'; G.turn = (G.dealer + 1) % n;
+  G.cut = { s: 0, d: G.dealer, c: (G.dealer + 1) % n, sh: 0, at: -1, card: -1, t: Date.now(), deck: newDeck(G) };
+}
+function cutAct(G, p, a) {
+  const k = G.cut; if (G.ph !== 'cut' || !k) return 'Not now';
+  if (a.t === 'shuf') { if (k.s !== 0 || p !== k.d) return 'It is not your shuffle'; shuffle(k.deck); k.sh++; return null; }
+  if (a.t === 'sdone') { if (k.s !== 0 || p !== k.d) return 'It is not your shuffle'; if (!k.sh) { shuffle(k.deck); k.sh++; } k.s = 1; k.t = Date.now(); return null; }
+  if (a.t === 'cut') {
+    if (k.s !== 1 || p !== k.c) return 'It is not your cut';
+    const L = k.deck.length, at = Math.max(1, Math.min(L - 1, Math.round((+a.p || 0) / 1000 * L)));
+    k.card = k.deck[at - 1]; k.at = Math.round(at / L * 1000); k.deck = [...k.deck.slice(at), ...k.deck.slice(0, at)];
+    k.s = 2; k.t = Date.now();
+    if (isJ(k.card)) log(G, `${G.pl[p].name} cut to a JOKER and keeps it!`); else log(G, `${G.pl[p].name} cut the deck at the ${cname(k.card)}`);
+    return null;
+  }
+  return 'Not now';
+}
+function dealCut(G) { const k = G.cut; if (G.ph !== 'cut' || !k || k.s !== 2) return; G.cut = null; deal(G, k.deck, isJ(k.card) ? { p: k.c, c: k.card } : null); }
+
+function deal(G, deck, gift) {
+  const n = G.pl.length, cutDone = !!deck;
+  if (!deck) deck = newDeck(G);
+  if (gift) deck = deck.filter(c => c !== gift.c);
   const first = (G.dealer + 1) % n;
-  if (!G.redeals) G.round++;
-  G.hands = G.pl.map(() => []);
-  for (let k = 0; k < n; k++) { const p = (first + k) % n; G.hands[p] = deck.splice(0, p === first ? 15 : 14); }
-  G.stock = deck; G.discard = []; G.melds = [];
+  if (!G.redeals && !cutDone) G.round++;
+  G.hands = G.pl.map(() => []); G.nj = 104 + G.R.jokers; G.fills = 0; G.cut = null;
+  if (gift) G.hands[gift.p].push(gift.c);
+  // one card each, round the table; the starter ends with 15
+  for (let k = 0, left = 14 * n + 1 - (gift ? 1 : 0); left; k++) { const p = (first + k) % n; if (G.hands[p].length < (p === first ? 15 : 14)) { G.hands[p].push(deck.shift()); left--; } }
+  G.stock = deck.reverse(); G.discard = []; G.melds = [];
   G.opened = G.pl.map(() => false);
   if (G.R.redeal !== false && (G.redeals || 0) < 5) {
     const bad = G.hands.findIndex(h => [0, 1, 2, 3].some(s => h.filter(c => !isJ(c) && info(c).s === s).length >= 9));
-    if (bad >= 0) { G.redeals = (G.redeals || 0) + 1; log(G, `${G.pl[bad].name} was dealt 9+ of one suit — reshuffle and redeal`); return deal(G); }
+    if (bad >= 0) { G.redeals = (G.redeals || 0) + 1; log(G, `${G.pl[bad].name} was dealt 9+ of one suit — reshuffle and redeal`); return deal(G, null, gift); }
   }
   G.redeals = 0;
   G.turn = first; G.step = 'play'; G.mu = -1;
@@ -566,8 +612,12 @@ function deal(G) {
 function refill(G) {
   if (G.stock.length || G.discard.length < 2) return;
   const top = G.discard.pop();
-  G.stock = shuffle(G.discard); G.discard = [top];
-  log(G, 'Stock reshuffled from the discard pile');
+  G.stock = G.discard; G.discard = [top];
+  // the same thrown cards coming round again gets stale, so new jokers join the mix (up to 3 times a round)
+  const add = (G.fills || 0) < 3 ? (G.R.fresh || 0) : 0; G.fills = (G.fills || 0) + 1;
+  for (let k = 0; k < add; k++) G.stock.push(G.nj++);
+  shuffle(G.stock);
+  log(G, add ? `Deck ran out — reshuffled with ${add} new jokers!` : 'Stock reshuffled from the discard pile');
 }
 
 function nextTurn(G) {
@@ -688,7 +738,7 @@ function act(G, p, a) {
 
 function nextRound(G) {
   if (G.ph !== 'end') return;
-  G.dealer = (G.dealer + 1) % G.pl.length; deal(G);
+  G.dealer = (G.dealer + 1) % G.pl.length; openRound(G);
 }
 
 // ---- bots ----
@@ -772,7 +822,7 @@ function botMove(G, p) {
 function pub(G, online) {
   if (G.ph === 'lobby') return { ph: 'lobby', tn: G.tn || '', tb: G.tnBy || '', nt: G.nt || null, lk: G.ideaPicked ? 1 : 0, pb: G.pub !== false ? 1 : 0, sv: G.sv, R: G.R, st: G.seats.map(s => s ? [s.pid, s.name, s.bot ? 1 : 0] : 0), ak: G.ak, er: G.er };
   return {
-    ph: G.ph, tn: G.tn || '', tb: G.tnBy || '', nt: G.nt || null, sv: G.sv, R: G.R, rd: G.round, dl: G.dealer, tu: G.turn, sp: G.step,
+    ph: G.ph, ct: G.cut ? [G.cut.s, G.cut.d, G.cut.c, G.cut.sh, G.cut.at, G.cut.card >= 0 ? enc([G.cut.card]) : ''] : null, tn: G.tn || '', tb: G.tnBy || '', nt: G.nt || null, sv: G.sv, R: G.R, rd: G.round, dl: G.dealer, tu: G.turn, sp: G.step,
     nm: G.pl.map(p => p.name), ps: G.pl.map(p => p.pid), bt: G.pl.map(p => p.bot ? 1 : 0),
     on: online || G.pl.map(() => 1),
     hc: G.hands.map(h => h.length), op: G.opened.map(x => x ? 1 : 0), sc: G.scores,
@@ -1050,7 +1100,7 @@ const MART = {
   mara: '<path d="M4 88 36 34l14 20 12-16 34 50Z" fill="#fff" fill-opacity=".92"/><path d="M36 34l9 13-8 5-8-5-6 6ZM62 38l12 18-9-3-6 5-4-11Z" fill="#ffb199"/><path d="M36 34V10" stroke="#fff" stroke-width="4"/><path d="M38 10h22l-6 7 6 7H38Z" fill="#ffd36e"/>'
 };
 const modeR = m => ({ ...DEF_RULES, ...m.R });
-const modeOf = R => MODES.find(m => { const q = modeR(m); return Object.keys(q).every(k => k === 'vote' || q[k] === R[k]); });
+const modeOf = R => MODES.find(m => { const q = modeR(m); return Object.keys(q).every(k => ['vote', 'cut', 'fresh'].includes(k) || q[k] === R[k]); });
 const modeOfTable = o => MODES.find(m => m.id === o.m) || null;
 const openIn = m => [...tables].filter(([c, o]) => !o.p && (+o.s || 0) < 4 && c !== room?.code && o.m === m.id);
 function modesGrid() {
@@ -1089,6 +1139,7 @@ function saveG() { if (mode === 'online' && G && room) LS.set('c14-host', { t: D
 let pubBusy = false, pubAgain = false;
 async function publish() {
   if (!isHost || !G) return;
+  G.nocut = mode === 'online' && [...known.values()].some(k => k.live && k.vs < 3); // older versions can't show the cut
   G.sv++; saveG();
   if (mode === 'online' && room) {
     if (pubBusy) { pubAgain = true; } else {
@@ -1109,7 +1160,7 @@ async function publish() {
     }
   }
   render();
-  scheduleBot();
+  scheduleBot(); scheduleCut();
   listTable();
 }
 let lastList = '', lastListT = 0;
@@ -1147,7 +1198,17 @@ function checkReady() {
   if (r.every(Boolean) && !autoT) autoT = setTimeout(() => { autoT = 0; if (G && G.ph === 'end') { nextRound(G); modal = null; publish(); } }, 2500);
   return ch;
 }
+const CUTA = ['shuf', 'sdone', 'cut']; let cutT = 0;
+function scheduleCut() {
+  clearTimeout(cutT); if (!isHost || !G || G.ph !== 'cut' || !G.cut) return;
+  const k = G.cut, w = G.pl[k.s ? k.c : k.d], hum = w && !w.bot && isLive(w.pid), el = Date.now() - k.t; let wait, fn;
+  if (k.s === 0) [wait, fn] = hum ? [18000 - el, () => cutAct(G, k.d, { t: 'sdone' })] : k.sh < 3 ? [750, () => cutAct(G, k.d, { t: 'shuf' })] : [900, () => cutAct(G, k.d, { t: 'sdone' })];
+  else if (k.s === 1) [wait, fn] = [hum ? 18000 - el : 1600, () => cutAct(G, k.c, { t: 'cut', p: rnd(1001) })];
+  else [wait, fn] = [(isJ(k.card) ? 4300 : 2500) - el, () => dealCut(G)];
+  cutT = setTimeout(() => { if (!isHost || !G || G.cut !== k) return; fn(); publish(); }, Math.max(60, wait));
+}
 function hostAct(p, a, pid) {
+  if (CUTA.includes(a.t)) { const e = cutAct(G, p, a); if (e && pid && pid !== ME.pid) G.er[pid] = [a.n || 0, e]; return e; }
   const s0 = snapG();
   const err = act(G, p, a);
   if (!err) pushUndo(s0, true);
@@ -1191,7 +1252,7 @@ function processPeers() {
     const prev = known.get(p.peer);
     if (!prev || prev.pk !== pr.pk) changed = true;
     if (prev && prev.rdy !== pr.rdy) changed = true;
-    known.set(p.peer, { pid: pr.pid, pk: typeof pr.pk === 'string' ? pr.pk : '', nm, live: true, rdy: pr.rdy });
+    known.set(p.peer, { pid: pr.pid, pk: typeof pr.pk === 'string' ? pr.pk : '', nm, live: true, rdy: pr.rdy, vs: +pr.vs || 0 });
     // keep names fresh
     if (G.ph === 'lobby') { const s = G.seats.find(s => s && s.pid === pr.pid); if (s && s.name !== nm) { s.name = nm; changed = true; } }
     // a returning human takes their seat back from a bot
@@ -1217,7 +1278,8 @@ function processPeers() {
 function parseAct(a) {
   const n = a.n;
   switch (a.t) {
-    case 'draw': case 'take': case 'untake': return { t: a.t, n };
+    case 'draw': case 'take': case 'untake': case 'shuf': case 'sdone': return { t: a.t, n };
+    case 'cut': return { t: 'cut', p: Math.max(0, Math.min(1000, +a.p || 0)), n };
     case 'discard': return { t: 'discard', c: dec(String(a.c || ''))[0], n };
     case 'add': return { t: 'add', m: +a.m, c: dec(String(a.c || '')), n };
     case 'swap': return { t: 'swap', m: +a.m, c: dec(String(a.c || ''))[0], n };
@@ -1248,6 +1310,7 @@ function send(a) {
     if (a.t === 'claim') { claimSeat(ME.pid, ME.name || 'Host', a.p); const e = G.er[ME.pid]; if (e) { toast(e[1]); delete G.er[ME.pid]; } publish(); return; }
     const i = G.pl.findIndex(p => p.pid === ME.pid);
     if (i < 0) { toast('You are watching this game'); return; }
+    if (CUTA.includes(a.t)) { const e2 = cutAct(G, i, a); if (e2) toast(e2); publish(); return; }
     const s0 = snapG();
     const err = act(G, i, a);
     if (err) toast(err); else { afterLocalMove(a); pushUndo(s0, true); }
@@ -1285,7 +1348,7 @@ function sortCards(cs, how) {
 
 // ---------- render ----------
 function render() {
-  if (isHost && G && G.ph !== 'lobby') { const i = G.pl.findIndex(p => p.pid === ME.pid); if (i >= 0) { const k = G.round + ':' + G.hands[i].join(','); if (k !== lastHandKey) { lastHandKey = k; setHand(G.hands[i], G.round); } } }
+  if (isHost && G && G.ph !== 'lobby' && G.ph !== 'cut') { const i = G.pl.findIndex(p => p.pid === ME.pid); if (i >= 0) { const k = G.round + ':' + G.hands[i].join(','); if (k !== lastHandKey) { lastHandKey = k; setHand(G.hands[i], G.round); } } }
   const v = curView();
   if (v && !isHost && mode === 'online') { const n = Array.isArray(v.nt) ? +v.nt[0] || 0 : 0; if (lastNt !== null && n > lastNt) toast(String(v.nt[1]).slice(0, 120), true); lastNt = Math.max(lastNt || 0, n); }
   // connection pill
@@ -1365,6 +1428,8 @@ const RULE_DEFS = [
   ['dbl', 'Penalties on a one-shot', [[true, 'Doubled'], [false, 'Normal']]],
   ['flat', 'Never opened penalty', [[0, 'Cards in hand'], [100, 'Flat 100'], [150, 'Flat 150']]],
   ['swap', 'Joker swap', [[1, 'After opening'], [2, 'Anytime'], [0, 'Off']]],
+  ['cut', 'Shuffle & cut each round', [[true, 'Yes — joker cut is a keeper'], [false, 'No, deal straight away']]],
+  ['fresh', 'When the deck runs out', [[2, 'Reshuffle + 2 new jokers'], [0, 'Just reshuffle']]],
   ['redeal', 'Dealt 9+ of one suit', [[true, 'Reshuffle & redeal'], [false, 'Play it']]],
   ['limit', 'Championship · play to', [[101, '101 (quick)'], [151, '151'], [201, '201 (classic)'], [301, '301'], [501, '501'], [701, '701 (long night)'], [901, '901 (marathon)']]],
   ['vote', 'Championship voting', [[true, 'On — everyone posts & votes'], [false, 'Off — host decides']]]
@@ -1403,6 +1468,12 @@ function renderGame(v) {
       ${isHost && mode === 'online' && !v.bt[i] && !v.on[i] ? `<button class="btn takeover" data-a="takeover" data-p="${i}">Let a bot play for now</button>` : ''}
     </div>`;
   }).join('');
+  if (v.ph === 'cut' && v.ct) {
+    if (!$('#floor')) $('#game').innerHTML = '<div id="floor"></div><div id="drawer"></div>';
+    setH($('#floor'), `<section class="opps" style="--n:${others.length}">${opps}</section>${cutTable(v, me)}`); setH($('#drawer'), cutPanel(v, me));
+    if (v.ct[0] === 2 && isJ(dec(v.ct[5])[0]) && !fxDone['cut' + v.rd + v.ct[4]]) { fxDone['cut' + v.rd + v.ct[4]] = 1; celebrate('جوكر!', true); }
+    return;
+  }
   // prompt
   let ptitle;
   if (v.ph !== 'play') ptitle = 'Round over';
@@ -1472,6 +1543,25 @@ function renderGame(v) {
   if (scrollY !== py) scrollTo(0, py);
 }
 
+function cutTable(v, me) {
+  const [s, d, c, sh, at, card] = v.ct, w = s ? c : d, nm = i => i === me ? 'You' : esc(v.nm[i]), N = 27;
+  const ttl = s === 0 ? `${d === me ? '<em>Your</em> shuffle' : `<em>${nm(d)}</em> is shuffling`} <span>اخلط</span>` : s === 1 ? `${c === me ? '<em>You</em> cut the deck' : `<em>${nm(c)}</em> cuts the deck`} <span>اقطع</span>` : isJ(dec(card)[0]) ? `Joker! <em>${nm(c)}</em> keep${c === me ? '' : 's'} it <span>حلال</span>` : `${nm(c)} cut at the <em>${esc(cname(dec(card)[0]))}</em>`;
+  let art;
+  if (s === 0) art = `<button class="cdeck ${sh ? 'riff' : ''}" data-n="${sh}" ${d === me ? 'data-a="shuf"' : 'tabindex="-1"'} aria-label="Shuffle the deck">${Array.from({ length: 14 }, (_, i) => `<span class="card back" style="--i:${i};--d:${i % 2 ? 1 : -1}"></span>`).join('')}</button>`;
+  else {
+    const cutI = s === 2 ? Math.round(at / 1000 * (N - 1)) : -1;
+    art = `<div class="spread ${s === 1 && c === me ? 'mine' : ''}">${Array.from({ length: N }, (_, i) => { const o = (i - 13) / 13, sx = s === 2 ? (i <= cutI ? -12 : 12) : 0; return `<button class="card back" ${s === 1 && c === me ? `data-a="cut" data-p="${Math.round((i + .5) / N * 1000)}"` : 'tabindex="-1"'} aria-label="Cut here" style="left:calc((100% - var(--w)) * ${(i / (N - 1)).toFixed(3)});--t:translate(${sx}px,${(o * o * 20).toFixed(1)}px) rotate(${(o * 11).toFixed(1)}deg)"></button>`; }).join('')}</div>${s === 2 ? `<div class="reveal ${isJ(dec(card)[0]) ? 'jkr' : ''}">${cardHTML(dec(card)[0])}</div>` : ''}`;
+  }
+  return `<section class="center cer s${s}"><div class="cwho">${face(v.ps[w], v.nm[w], 'f56')}<h2>${ttl}</h2></div><div class="cart">${art}</div></section>`;
+}
+function cutPanel(v, me) {
+  const [s, d, c, sh, at, card] = v.ct; let t, b = '';
+  if (me >= 0 && s === 0 && d === me) { t = sh ? `Shuffled ${sh} time${sh > 1 ? 's' : ''}. Keep going, or pass it to ${esc(v.nm[c])} to cut.` : 'Your turn to shuffle. Tap the deck as many times as you like.'; b = `<button class="btn gold" data-a="shuf">Shuffle · <bdi>اخلط</bdi></button><button class="btn" data-a="sdone">Pass to ${esc(v.nm[c])}</button>`; }
+  else if (me >= 0 && s === 1 && c === me) { t = 'Tap anywhere in the deck to cut it. Hit a joker and it’s yours to keep!'; b = `<button class="btn gold" data-a="cut" data-p="-1">Cut anywhere · <bdi>اقطع</bdi></button>`; }
+  else if (s === 2) t = isJ(dec(card)[0]) ? `${c === me ? 'You start' : esc(v.nm[c]) + ' starts'} the round with a joker in hand.` : 'Dealing…';
+  else t = s === 0 ? `${c === me ? 'You cut' : esc(v.nm[c]) + ' cuts'} next.` : 'Watch closely. If it’s a joker, they keep it.';
+  return `<section class="me ${b ? 'turn' : ''}"><div class="coach">${t}</div>${b ? `<div class="acts">${b}</div>` : ''}</section>`;
+}
 function layoutHand() {
   const el = $('#hand'); if (!el) return;
   const cs = window.__showCards || [];
@@ -1577,7 +1667,7 @@ function renderModal(v) {
   } else if (m === 'help') {
     const R = v?.R || DEF_RULES;
     body = `<button class="btn x" data-a="closem">Close</button><h2>How to play</h2><div class="help">
-      <h3>The deal</h3><ul><li>Two decks plus ${R.jokers} joker${R.jokers === 1 ? '' : 's'}. Everyone gets 14; the player to the dealer's right gets 15 and starts by discarding.</li><li>Play passes to the right. The deal moves on each round.</li>${R.redeal !== false ? '<li>If anyone is dealt 9 or more of one suit, the cards are reshuffled and redealt.</li>' : ''}</ul>
+      <h3>The deal</h3><ul>${R.cut !== false ? '<li>The dealer shuffles, and the player to their right cuts. Cut to a joker and you keep it as one of your cards.</li>' : ''}${R.fresh ? '<li>If the deck runs out, the thrown cards are reshuffled with ' + R.fresh + ' new jokers mixed in.</li>' : ''}<li>Two decks plus ${R.jokers} joker${R.jokers === 1 ? '' : 's'}. Everyone gets 14; the player to the dealer's right gets 15 and starts by discarding.</li><li>Play passes to the right. The deal moves on each round.</li>${R.redeal !== false ? '<li>If anyone is dealt 9 or more of one suit, the cards are reshuffled and redealt.</li>' : ''}</ul>
       <h3>Your turn</h3><ul><li>Pick up: the top of the stock, or the top discard${R.mustUse ? ' (only if you use it in a group this turn)' : ''}.</li><li>Lay down sets (3–4 of a rank, all different suits) and runs (3+ in a row, same suit; Ace goes low A-2-3 or high Q-K-A, no wrapping).</li><li>Your first lay-down must total ${R.open}+ points. After that you can lay any group and add to anyone's groups.</li><li>End by discarding one card.</li></ul>
       <h3>Jokers</h3><ul><li>Wild, ${R.maxJ >= 9 ? 'any number' : R.maxJ === 1 ? 'one' : R.maxJ} per group, at least 2 real cards per group. A joker stuck in your hand costs 25.</li>${R.swap ? `<li>Swap: ${R.swap === 1 ? 'once you have opened, ' : ''}on your turn, select the exact card a joker on the table stands for and tap "Swap" to take the joker into your hand. Anyone can swap it again once it's back on the table.</li>` : ''}</ul>
       <h3>Going out & scoring</h3><ul><li>Get rid of every card: going out scores −${R.win}.</li><li>Lay down everything in one turn without having opened before (and without adding to others' groups): −${R.one}${R.dbl ? ', and everyone else pays double' : ''}.</li><li>Everyone else adds their leftover cards: numbers at face value, J Q K = 10, Ace = 11, Joker = 25${R.flat ? `. Never opened? Flat ${R.flat}` : ''}.</li><li>First to ${R.limit} ends the game; lowest total wins.</li></ul>
@@ -1712,6 +1802,8 @@ document.addEventListener('click', e => {
     case 'draw': if (v?.tu === myIdx(v) && v.sp === 'draw') send({ t: 'draw' }); break;
     case 'take': if (v?.tu === myIdx(v) && v.sp === 'draw' && v.dn) send({ t: 'take' }); break;
     case 'untake': send({ t: 'untake' }); break;
+    case 'shuf': case 'sdone': try { navigator.vibrate?.(25); } catch (x) {} send({ t: a }); break;
+    case 'cut': send({ t: 'cut', p: +t.dataset.p < 0 ? rnd(1001) : +t.dataset.p + rnd(37) - 18 }); break;
     case 'claim': send({ t: 'claim', p: +t.dataset.p }); break;
     case 'hint': { const inP = new Set(pending.flat()); const f = findMelds(order.filter(c => !inP.has(c)), v.R);
       if (!f.groups.length) toast('No sets or runs in your hand yet — keep collecting');
@@ -1997,7 +2089,7 @@ async function onRoomPeers() {
     if (Array.isArray(er) && er[0] > seenErr) { seenErr = er[0]; if (er[0] > nSeq - 50) toast(String(er[1]).slice(0, 120)); }
     // decrypt my hand
     const mine = hostPeer.presence.h?.[ME.pid];
-    if (view.ph !== 'lobby' && typeof mine === 'string' && mine !== lastHandKey) {
+    if (view.ph !== 'lobby' && view.ph !== 'cut' && typeof mine === 'string' && mine !== lastHandKey) {
       lastHandKey = mine;
       if (KP) try { const txt = await unseal(hostPeer.presence.pk, mine); const [rd, cs] = txt.split(':'); setHand(dec(cs), +rd); } catch (e) {}
     }
@@ -2008,7 +2100,7 @@ async function onRoomPeers() {
 function connect(code) {
   if (typeof mqtt === 'undefined') { conn = 'off'; render(); return; }
   stopLobby(); room = makeRoom(code, 0); conn = 'wait'; loadChat(); loadIdeas();
-  room.presence({ r: 'p', pid: ME.pid, nm: ME.name, pk: PK, av: ME.av, fl: ME.fl || null, q: [] });
+  room.presence({ r: 'p', pid: ME.pid, nm: ME.name, pk: PK, av: ME.av, fl: ME.fl || null, vs: 3, q: [] });
   room.onConnection(c => { conn = c ? 'on' : (conn === 'on' ? 'wait' : conn); render(); });
   room.onPeers(ch => { peers = ch.peers.slice(); onRoomPeers(); });
   setTimeout(() => { if (room && !room.connected() && conn === 'wait') { conn = 'off'; render(); } }, 15000);
