@@ -564,10 +564,11 @@ function newDeck(G) {
 }
 // ---- shuffle & cut, before the deal ----
 function openRound(G) {
-  if (G.R.cut === false || G.nocut) { deal(G); return; }
+  if (G.R.cut === false) { deal(G); return; }
   const n = G.pl.length;
   G.round++; G.redeals = 0; G.ph = 'cut'; G.re = null; G.rdyl = null; G.hands = G.pl.map(() => []); G.opened = G.pl.map(() => false);
   G.stock = []; G.discard = []; G.melds = []; G.mu = -1; G.step = 'draw'; G.turn = (G.dealer + 1) % n;
+  log(G, `${G.pl[G.dealer].name} is shuffling, then ${G.pl[(G.dealer + 1) % n].name} cuts the deck`);
   G.cut = { s: 0, d: G.dealer, c: (G.dealer + 1) % n, sh: 0, at: -1, card: -1, t: Date.now(), deck: newDeck(G) };
 }
 function cutAct(G, p, a) {
@@ -822,7 +823,7 @@ function botMove(G, p) {
 function pub(G, online) {
   if (G.ph === 'lobby') return { ph: 'lobby', tn: G.tn || '', tb: G.tnBy || '', nt: G.nt || null, lk: G.ideaPicked ? 1 : 0, pb: G.pub !== false ? 1 : 0, sv: G.sv, R: G.R, st: G.seats.map(s => s ? [s.pid, s.name, s.bot ? 1 : 0] : 0), ak: G.ak, er: G.er };
   return {
-    ph: G.ph, ct: G.cut ? [G.cut.s, G.cut.d, G.cut.c, G.cut.sh, G.cut.at, G.cut.card >= 0 ? enc([G.cut.card]) : ''] : null, tn: G.tn || '', tb: G.tnBy || '', nt: G.nt || null, sv: G.sv, R: G.R, rd: G.round, dl: G.dealer, tu: G.turn, sp: G.step,
+    ph: G.ph === 'cut' ? 'play' : G.ph, ct: G.cut ? [G.cut.s, G.cut.d, G.cut.c, G.cut.sh, G.cut.at, G.cut.card >= 0 ? enc([G.cut.card]) : ''] : null, tn: G.tn || '', tb: G.tnBy || '', nt: G.nt || null, sv: G.sv, R: G.R, rd: G.round, dl: G.dealer, tu: G.cut ? (G.cut.s ? G.cut.c : G.cut.d) : G.turn, sp: G.cut ? 'draw' : G.step,
     nm: G.pl.map(p => p.name), ps: G.pl.map(p => p.pid), bt: G.pl.map(p => p.bot ? 1 : 0),
     on: online || G.pl.map(() => 1),
     hc: G.hands.map(h => h.length), op: G.opened.map(x => x ? 1 : 0), sc: G.scores,
@@ -1139,7 +1140,6 @@ function saveG() { if (mode === 'online' && G && room) LS.set('c14-host', { t: D
 let pubBusy = false, pubAgain = false;
 async function publish() {
   if (!isHost || !G) return;
-  G.nocut = mode === 'online' && [...known.values()].some(k => k.live && k.vs < 3); // older versions can't show the cut
   G.sv++; saveG();
   if (mode === 'online' && room) {
     if (pubBusy) { pubAgain = true; } else {
@@ -1148,6 +1148,7 @@ async function publish() {
         do {
           pubAgain = false;
           const g = pub(G, G.ph === 'lobby' ? null : onlineFlags());
+          if (g.ct && !canCut(g.ps[g.tu])) g.tu = [g.ct[1], g.ct[2], ...g.ps.keys()].find(i => canCut(g.ps[i])) ?? g.tu; // older versions: don't tell them to pick up yet
           const h = {};
           if (G.ph !== 'lobby' && KP) for (let i = 0; i < G.pl.length; i++) {
             const p = G.pl[i]; if (p.pid === ME.pid || p.bot && !findKnown(p.pid)) continue;
@@ -1199,9 +1200,13 @@ function checkReady() {
   return ch;
 }
 const CUTA = ['shuf', 'sdone', 'cut']; let cutT = 0;
+// everyone always gets the shuffle and cut; a player on an older version just has theirs done for them
+const canCut = pid => mode !== 'online' || pid === ME.pid || [...known.values()].some(k => k.live && k.pid === pid && k.vs >= 4);
+// older versions don't know the 'cut' stage, so it travels as 'play' plus ct and is turned back here
+const seeCut = v => v && v.ct && v.ph === 'play' ? { ...v, ph: 'cut' } : v;
 function scheduleCut() {
   clearTimeout(cutT); if (!isHost || !G || G.ph !== 'cut' || !G.cut) return;
-  const k = G.cut, w = G.pl[k.s ? k.c : k.d], hum = w && !w.bot && isLive(w.pid), el = Date.now() - k.t; let wait, fn;
+  const k = G.cut, w = G.pl[k.s ? k.c : k.d], hum = w && !w.bot && isLive(w.pid) && canCut(w.pid), el = Date.now() - k.t; let wait, fn;
   if (k.s === 0) [wait, fn] = hum ? [18000 - el, () => cutAct(G, k.d, { t: 'sdone' })] : k.sh < 3 ? [750, () => cutAct(G, k.d, { t: 'shuf' })] : [900, () => cutAct(G, k.d, { t: 'sdone' })];
   else if (k.s === 1) [wait, fn] = [hum ? 18000 - el : 1600, () => cutAct(G, k.c, { t: 'cut', p: rnd(1001) })];
   else [wait, fn] = [(isJ(k.card) ? 4300 : 2500) - el, () => dealCut(G)];
@@ -1327,7 +1332,7 @@ function afterLocalMove(a) {
 }
 
 // ---------- view derivation ----------
-function curView() { return isHost && G ? pub(G, mode === 'online' && G.ph !== 'lobby' ? onlineFlags() : null) : view; }
+function curView() { return isHost && G ? seeCut(pub(G, mode === 'online' && G.ph !== 'lobby' ? onlineFlags() : null)) : view; }
 function myIdx(v) { return v && v.ps ? v.ps.indexOf(ME.pid) : -1; }
 
 function setHand(arr, round) {
@@ -1671,7 +1676,7 @@ function renderModal(v) {
       <h3>Your turn</h3><ul><li>Pick up: the top of the stock, or the top discard${R.mustUse ? ' (only if you use it in a group this turn)' : ''}.</li><li>Lay down sets (3–4 of a rank, all different suits) and runs (3+ in a row, same suit; Ace goes low A-2-3 or high Q-K-A, no wrapping).</li><li>Your first lay-down must total ${R.open}+ points. After that you can lay any group and add to anyone's groups.</li><li>End by discarding one card.</li></ul>
       <h3>Jokers</h3><ul><li>Wild, ${R.maxJ >= 9 ? 'any number' : R.maxJ === 1 ? 'one' : R.maxJ} per group, at least 2 real cards per group. A joker stuck in your hand costs 25.</li>${R.swap ? `<li>Swap: ${R.swap === 1 ? 'once you have opened, ' : ''}on your turn, select the exact card a joker on the table stands for and tap "Swap" to take the joker into your hand. Anyone can swap it again once it's back on the table.</li>` : ''}</ul>
       <h3>Going out & scoring</h3><ul><li>Get rid of every card: going out scores −${R.win}.</li><li>Lay down everything in one turn without having opened before (and without adding to others' groups): −${R.one}${R.dbl ? ', and everyone else pays double' : ''}.</li><li>Everyone else adds their leftover cards: numbers at face value, J Q K = 10, Ace = 11, Joker = 25${R.flat ? `. Never opened? Flat ${R.flat}` : ''}.</li><li>First to ${R.limit} ends the game; lowest total wins.</li></ul>
-      <h3>Controls</h3><ul><li>Tap cards to select. "Group" stages them; tap a staged group to undo. "Lay down" puts all staged groups on the table.</li><li>With cards selected, groups on the table that accept them glow; tap one to add.</li></ul><p class="note" style="margin-top:16px">Questions or a problem to report? <a href="mailto:${SUPPORT}" style="color:var(--gold)">${SUPPORT}</a></p></div>`;
+      <h3>Controls</h3><ul><li>Tap cards to select. "Group" stages them; tap a staged group to undo. "Lay down" puts all staged groups on the table.</li><li>With cards selected, groups on the table that accept them glow; tap one to add.</li></ul><p class="note" style="margin-top:16px">Version: 28 December. Questions or a problem to report? <a href="mailto:${SUPPORT}" style="color:var(--gold)">${SUPPORT}</a></p></div>`;
   }
   const fresh = setH(ov, `<div class="ov ${sheet ? 'sheetov' : ''} ${enter ? 'enter' : ''}" data-a="bg"><div class="modal ${sheet ? 'sheet' : ''}" role="dialog" aria-modal="true">${body}</div></div>`);
   if (m === 'chat' && fresh) { const cl = $('#chatlist'); if (cl) cl.scrollTop = cl.scrollHeight; saveChat(); }
@@ -2067,7 +2072,7 @@ async function onRoomPeers() {
     else { processPeers(); render(); return; }
   }
   hostPeer = h && !h.sameTab ? h : null;
-  if (hostPeer && hostPeer.presence.g && typeof hostPeer.presence.g === 'object') { view = hostPeer.presence.g; hostAwaySince = 0; }
+  if (hostPeer && hostPeer.presence.g && typeof hostPeer.presence.g === 'object') { view = seeCut(hostPeer.presence.g); hostAwaySince = 0; }
   else if (view && view.ph !== 'lobby' && (!hostAwaySince || Date.now() - hostAwaySince < 120000)) { if (!hostAwaySince) { hostAwaySince = Date.now(); setTimeout(onRoomPeers, 121000); } }
   else { view = null; hostAwaySince = 0; }
   // auto-resume a table this browser was hosting
@@ -2100,7 +2105,7 @@ async function onRoomPeers() {
 function connect(code) {
   if (typeof mqtt === 'undefined') { conn = 'off'; render(); return; }
   stopLobby(); room = makeRoom(code, 0); conn = 'wait'; loadChat(); loadIdeas();
-  room.presence({ r: 'p', pid: ME.pid, nm: ME.name, pk: PK, av: ME.av, fl: ME.fl || null, vs: 3, q: [] });
+  room.presence({ r: 'p', pid: ME.pid, nm: ME.name, pk: PK, av: ME.av, fl: ME.fl || null, vs: 4, q: [] });
   room.onConnection(c => { conn = c ? 'on' : (conn === 'on' ? 'wait' : conn); render(); });
   room.onPeers(ch => { peers = ch.peers.slice(); onRoomPeers(); });
   setTimeout(() => { if (room && !room.connected() && conn === 'wait') { conn = 'off'; render(); } }, 15000);
@@ -2115,8 +2120,18 @@ document.addEventListener('visibilitychange', () => {
 });
 addEventListener('online', () => { room?.wake?.(99999); });
 addEventListener('hashchange', () => { const c = codeFromHash(); if (/^#practice$/i.test(location.hash) || (c && c !== room?.code)) location.reload(); });
+async function fresher() {
+  if (!/^https?:$/.test(location.protocol) || location.hostname === 'localhost') return;
+  if (mode !== 'online' && G || (curView()?.ph || 'lobby') !== 'lobby') return; // never in the middle of a game
+  try {
+    const r = await fetch(location.pathname, { method: 'HEAD', cache: 'no-store' }), lm = Date.parse(r.headers.get('last-modified') || ''), mine = Date.parse(document.lastModified);
+    if (!r.ok || !(lm - mine > 5000) || sessionStorage.getItem('c14-fr') === String(lm)) return;
+    sessionStorage.setItem('c14-fr', String(lm)); location.reload();
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) fresher(); });
 async function boot() {
-  await initKeys();
+  await initKeys(); if (!sessionStorage.getItem('c14-go') && !/^#practice$/i.test(location.hash)) fresher();
   let go = null; try { go = JSON.parse(sessionStorage.getItem('c14-go') || 'null'); sessionStorage.removeItem('c14-go'); } catch (e) {}
   if (/^#practice$/i.test(location.hash)) { history.replaceState(null, '', location.pathname + location.search); go = { solo: 1 }; }
   if (go?.solo) { startSolo(); return; }
